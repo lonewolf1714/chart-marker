@@ -1,0 +1,1373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Chart</title>
+<script src="looks.js"></script>
+<link rel="stylesheet" href="style.css">
+<style>
+  #warn.on { background: var(--accent); color: var(--on-accent); font-weight: 500; padding: 5px 14px; border-radius: 10px; font-size: .9rem; }
+  #watch button { display: grid; grid-template-columns: minmax(0, 1fr) 40px; gap: 0 8px; padding: 7px 14px; border-radius: min(18px, var(--pill)); }
+  #watch svg { width: 40px; height: 24px; grid-row: 1 / 3; grid-column: 2; align-self: center; fill: none; stroke: currentColor; stroke-width: 1.3; }
+  #watch .p { font-size: .82rem; font-weight: 400; grid-column: 1; } #watch .p strong { font-weight: 400; }
+  #desk { display: grid; grid-template-columns: minmax(0, 1fr) 244px; gap: 14px; }
+  #chartCard, #panel > * { min-width: 0; background: var(--panel); border-radius: var(--round); padding: 16px 18px; box-shadow: var(--lift); }
+  #watch em { font-style: normal; } #watch [data-way=up]:not([aria-pressed=true]) :is(em, svg) { color: var(--up); } #watch [data-way=down]:not([aria-pressed=true]) :is(em, svg) { color: var(--down); }
+  #pulse { position: absolute; z-index: 2; left: 4px; top: 4px; width: 8px; height: 8px; border-radius: 50%; background: currentColor; pointer-events: none; } #pulse::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: currentColor; animation: ripple 1.8s ease-out infinite; } @keyframes ripple { from { opacity: .5; } to { transform: scale(4); opacity: 0; } }
+  #mini { font-weight: 600; } #mini[data-kind=long] { background: var(--up); color: var(--on-up); } #mini[data-kind=short] { background: var(--down); color: var(--on-down); }
+  #stage { position: relative; margin-top: 12px; padding: 8px; border-radius: var(--tray); background: var(--well); } #stage::after { content: ''; position: absolute; inset: 0; z-index: 4; border-radius: inherit; box-shadow: var(--dip); pointer-events: none; } #chart { height: max(460px, calc(100vh - 192px)); }
+  #ohlc { position: absolute; z-index: 3; left: 14px; top: 12px; pointer-events: none; background: color-mix(in srgb, var(--card) 88%, transparent); padding: 0 6px; }
+  /* the panel on the right */
+  #panel { display: flex; flex-direction: column; gap: 12px; }
+  #tfs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  #tfs button { border-radius: min(18px, var(--pill)); height: 56px; padding: 7px 10px; display: flex; flex-direction: column; justify-content: space-between; text-align: left; font-weight: 500; } #tfs svg { align-self: flex-end; }
+  #closing { min-height: 1.5em; margin-top: 8px; }
+  #progress, #split { height: 7px; border-radius: 9px; background: var(--line); margin: 8px 5px 8px 0; position: relative; } #progress i { display: block; height: 100%; width: 0; transition: width 1s linear; border-radius: 9px; background: var(--ink); position: relative; }
+  #progress i::after, #split i { content: ''; position: absolute; width: 11px; height: 11px; border-radius: 50%; background: var(--accent); box-shadow: 1px 2px 4px rgba(0, 0, 0, .3); } #progress i::after { right: -5px; top: -2px; }
+  #split { margin: 14px 5px 10px; } #split i { top: -2px; margin-left: -5px; transition: left .4s; }
+  #tools { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; } #tools button { display: flex; align-items: center; gap: 6px; padding: 5px 7px; white-space: nowrap; }
+  #sign { font-size: 2.4rem; line-height: 1.1; display: block; } #sign[data-kind=long], #signLevels [data-way=up] dt { color: var(--up); } #sign[data-kind=short], #signLevels [data-way=down] dt { color: var(--down); } #signLevels dt { font-weight: 600; } #signLevels dt::before { display: none; } #signNote { margin: 8px 0 0; }
+  /* full screen */
+  #desk.big { position: fixed; inset: 0; z-index: 20; background: var(--back); padding: 12px 16px; overflow: auto; } #desk.big #chartCard { display: flex; flex-direction: column; } #desk.big #stage { flex: 1; min-height: 0; } #desk.big #chart { height: 100%; } body:has(#desk.big) { overflow: hidden; }
+  #call { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 30px; padding: 24px; margin-top: 16px; }
+  #call > div:first-child > * + * { margin-top: 11px; }
+  #verdict, #paperMoney, #sign, #optSide, .meter strong { font-family: var(--wide); }
+  #verdict { font-size: 3.2rem; font-weight: 600; line-height: 1; letter-spacing: -.04em; margin: 4px 0 8px; }
+  #call[data-kind=long] #verdict { color: var(--up); } #call[data-kind=short] #verdict { color: var(--down); }
+  #now { font-weight: 600; } #now:empty, #newsLine:empty { display: none; }
+  #dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  #dot.live { background: var(--up); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  #price { font-weight: 600; }
+  #side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 28px; align-content: start; }
+  #side > div:first-child { display: grid; gap: 14px; align-content: start; }
+  dl { margin: 0; } :is(#lineList, #actionList, #moreList) { margin: 6px 0; }
+  dl div { display: flex; justify-content: space-between; border: 0 solid; padding: 9px 0; box-shadow: 0 1px var(--line); }
+  :is(#actionList, #moreList) dt::before { display: none; } :is(#actionList, #moreList) [data-way=up] dd { color: var(--up); } :is(#actionList, #moreList) [data-way=down] dd { color: var(--down); } :is(#lineList, #actionList, #moreList, #signLevels) div { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; } :is(#lineList, #actionList, #moreList, #signLevels) small { grid-column: 1 / 3; color: var(--muted); font-size: .85rem; }
+  dt { border: 0 solid; border-color: inherit; } dt::before { content: ''; display: inline-block; border: 4px solid; border-color: inherit; border-radius: 50%; margin-right: 9px; vertical-align: 1px; }
+  dd { margin: 0; font-weight: 600; }
+  #checks div { padding: 7px 0; } #checks dt { font-weight: 400; } #checks dt::before { display: none; } #checks [data-way=down] dd, #optSide[data-way=down] { color: var(--down); } #checks [data-way=up] dd, #optSide[data-way=up] { color: var(--up); } #checks dd { white-space: nowrap; } #checks [data-way=''] dd { color: var(--muted); font-weight: 400; }
+  #options { margin-top: 14px; } #options > * + * { margin-top: 8px; } #optSide { font-size: 1.35rem; font-weight: 500; } #optSum p + p { margin-top: 5px; }
+  #options th, #options td { padding: 7px 10px; text-align: right; font-weight: 400; white-space: nowrap; } #options thead th { color: var(--muted); } #options thead tr:first-child th { text-align: center; color: var(--ink); font-weight: 600; } #options tbody :is(td, th) { border-top: 1px solid var(--line); } #options tbody th, #options thead tr:last-child th:nth-child(6) { text-align: center; font-weight: 600; } #options .atm { background: var(--soft); }
+  #options .putOi, #options thead tr:last-child th:nth-child(n+7), #options tbody th ~ td { text-align: left; } .oi { min-width: 120px; background: no-repeat 0 100% / var(--part) 4px linear-gradient(var(--accent), var(--accent)); } .callOi { background-position: 100% 100%; background-image: linear-gradient(var(--ink), var(--ink)); }
+  #news { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
+  #paper > * + *, #year > * + * { margin-top: 13px; }
+  #paperMoney { font-size: 3.2rem; font-weight: 500; line-height: 1; letter-spacing: -.04em; display: block; margin-bottom: 6px; } #risk { width: 100px; font: inherit; color: var(--ink); background: var(--well); border: 1px solid var(--edge); border-radius: var(--pill); box-shadow: var(--dip); padding: 7px 14px; }
+  .scroll { overflow-x: auto; } table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  #paper th, #paper td, #year th, #year td { text-align: left; padding: 10px; border-top: 1px solid var(--line); white-space: nowrap; font-weight: 400; } #paper thead th, #year thead th { border: 0; color: var(--muted); }
+  td button { margin-left: 8px; } td button, .tiny { padding: 2px 12px; font-size: .84rem; }
+  #events ul { max-height: 460px; }
+  #eventList li { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 5fr); gap: 6px 18px; }
+  #eventList p { display: flex; gap: 10px; margin: 0 0 4px; }
+  li > span, #eventList p span { flex: none; width: 84px; height: fit-content; font-size: .82rem; text-align: center; border: 1px solid var(--line); border-radius: 8px; padding: 2px 0; }
+  #eventList p span { width: 70px; }
+  li .good { background: var(--up); color: var(--on-up); } li .bad { background: var(--down); color: var(--on-down); }
+  .meter { display: flex; align-items: center; gap: 20px; margin: 12px 0; }
+  .meter canvas { width: 180px; height: 98px; flex: none; }
+  .meter strong { font-size: 1.6rem; font-weight: 500; line-height: 1.15; display: block; margin-bottom: 3px; }
+  ul { list-style: none; margin: 0 0 10px; padding: 0; max-height: 380px; overflow: auto; }
+  li { display: flex; gap: 12px; padding: 11px 6px; border-top: 1px solid var(--line); }
+  li:hover { background: var(--soft); }
+  li a { font-weight: 500; text-decoration: none; overflow-wrap: anywhere; } li a:hover { text-decoration: underline; }
+  @media (max-width: 1300px) { #call, #news { grid-template-columns: minmax(0, 1fr); } }
+  [data-menu=top] #watch button { grid-template-columns: auto; } [data-menu=top] #watch svg { display: none; } [data-menu=top] #chart { height: max(460px, calc(100vh - 280px)); }
+  @media (min-width: 861px) {
+    [data-layout=left] #desk { grid-template-columns: 244px minmax(0, 1fr); } [data-layout=left] #panel { order: -1; }
+    [data-layout=wide] #desk { grid-template-columns: minmax(0, 1fr); } [data-layout=wide] #panel { display: grid; grid-template-columns: 1fr 1.4fr 1fr; } [data-layout=wide] #tools { grid-template-columns: repeat(3, 1fr); } [data-layout=wide] #tfs { grid-template-columns: repeat(2, 1fr); }
+    /* tools as a strip above the chart */
+    :is([data-layout=rail], [data-layout=trade], [data-layout=focus]) #desk { grid-template-columns: minmax(0, 1fr); align-content: start; } :is([data-layout=rail], [data-layout=trade], [data-layout=focus]) #panel { order: -1; flex-direction: row; } :is([data-layout=rail], [data-layout=trade], [data-layout=focus]) :is(#boxView, #progress, #panel .label, #tfs svg) { display: none; }
+    :is([data-layout=rail], [data-layout=trade], [data-layout=focus]) #panel > div { padding: 9px 12px; display: flex; align-items: center; gap: 12px; } :is([data-layout=rail], [data-layout=trade], [data-layout=focus]) #panel > div:last-of-type { flex: 1; }
+    :is([data-layout=rail], [data-layout=trade], [data-layout=focus]) #tfs { display: flex; gap: 6px; } :is([data-layout=rail], [data-layout=trade], [data-layout=focus]) #tfs button { height: auto; padding: 5px 11px; white-space: nowrap; } :is([data-layout=rail], [data-layout=trade], [data-layout=focus]) #closing { margin: 0; white-space: nowrap; min-width: 9.6em; }
+    :is([data-layout=rail], [data-layout=trade], [data-layout=focus]) #tools { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 3px; } :is([data-layout=rail], [data-layout=trade], [data-layout=focus]) #tools button { flex: none; }
+    :is([data-layout=rail], [data-layout=trade], [data-layout=focus]) #desk.big { grid-template-rows: auto minmax(0, 1fr); align-content: stretch; }
+    [data-layout=focus] #chart { height: max(460px, calc(100vh - 262px)); }
+    [data-layout=wide] #desk.big { grid-template-rows: minmax(0, 1fr) auto; } }
+  @media (min-width: 1200px) { /* the decision sits beside the chart */
+    :is([data-layout=rail], [data-layout=trade]) #work { display: grid; grid-template-columns: minmax(0, 1fr) 370px; grid-template-rows: auto 1fr; gap: 14px; align-items: start; } :is([data-layout=rail], [data-layout=trade]) #call { grid-column: 2; grid-row: 1 / 3; grid-template-columns: minmax(0, 1fr); margin: 0; gap: 20px; padding: 20px; } :is([data-layout=rail], [data-layout=trade]) #side { grid-template-columns: minmax(0, 1fr); }
+    :is([data-layout=rail], [data-layout=trade]) #options { margin: 0; } :is([data-layout=rail], [data-layout=trade]) #chart { height: max(460px, calc(100vh - 340px)); } :is([data-layout=rail], [data-layout=trade]) .oi { min-width: 84px; } :is([data-layout=rail], [data-layout=trade]) #options :is(th, td) { padding-inline: 7px; } }
+  @media (min-width: 861px) and (max-width: 1800px) { :is([data-layout=rail], [data-layout=trade]) #closing { display: none; } :is([data-layout=rail], [data-layout=trade]) :is(#tools, #tfs) { gap: 3px; } :is([data-layout=rail], [data-layout=trade]) #tools button { padding: 5px 6px; gap: 4px; } :is([data-layout=rail], [data-layout=trade]) #tfs button { padding: 5px 7px; } :is([data-layout=rail], [data-layout=trade]) #panel > div { padding: 9px 8px; } } /* the chart's price tag shows the same countdown */
+  @media (max-width: 860px) { /* no room beside the chart: tiles above it, the sign below */
+    #desk { grid-template-columns: minmax(0, 1fr); gap: 10px; } #panel { display: contents; } #panel > div { padding: 10px 12px; } #chartCard { order: 2; } #boxView { order: 3; } #panel .label { display: none; }
+    #tfs { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; } #tfs button { height: auto; align-items: center; text-align: center; padding: 7px 4px; } #tfs svg { display: none; } #closing { margin-top: 4px; }
+    #tools { display: flex; overflow-x: auto; padding: 5px; scrollbar-width: none; } #tools button { flex: none; }
+    #desk.big { grid-template-rows: auto auto minmax(0, 1fr); } #desk.big #boxView { display: none; } }
+  @media (max-width: 600px) { #bar .row { gap: 4px; } #bar button, #bar .pill { padding: 4px 7px; font-size: .82rem; white-space: nowrap; } #eventList li, #side { grid-template-columns: minmax(0, 1fr); } #call { padding: 16px; } #verdict { font-size: 3rem; } .meter canvas { width: 130px; height: 72px; } .meter strong { font-size: 1.25rem; } #ohlc { font-size: .72rem; } [data-menu] #chart { height: 62vh; } }
+</style>
+</head>
+<body>
+<div class="app">
+<header class="top"><p><span id="day"></span><i></i><span id="date"></span></p><p id="warn" class="muted" role="status"></p><p id="thisYear"></p></header>
+<aside>
+  <p class="label">Menu</p>
+  <nav id="tabs" class="menu" aria-label="Pages">
+    <a href="#/chart"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3v14M15 3v14M3 6h4v7H3zM13 8h4v6h-4z"/></svg>Chart</a>
+    <a href="#/paper"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2h9l3 3v13H4zM7 8h6M7 11h6M7 14h3"/></svg>Paper trading</a>
+    <a href="#/year"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v13H3zM3 8h14M7 2v4M13 2v4"/></svg>Year check</a>
+    <a href="#/news"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v12H3zM6 8h4v4H6zM12 8h3M12 11h3"/></svg>News</a>
+    <a href="index.html"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h4l1-2h4l1 2h4v10H3zM10 8a3 3 0 1 0 .01 0"/></svg>Screenshot</a>
+  </nav>
+  <p class="label">Market</p>
+  <div id="watch" class="menu" role="group" aria-label="Market"></div>
+  <div class="mark">Chart<br>Marker</div>
+</aside>
+
+<main>
+  <h1 id="title" class="hidden-text">Bitcoin</h1>
+
+  <div id="work" data-tab="chart">
+  <div id="desk">
+  <section id="chartCard" aria-label="Chart">
+    <div id="bar" class="row spread">
+      <div class="row"><span id="mini" class="pill" role="status">Loading</span><button id="live" class="main-button" hidden>Back to live</button></div>
+      <div class="row"><button id="fit">Fit</button><button id="toggle" aria-pressed="true">Lines</button><button id="tradesToggle" aria-pressed="true">Trades</button><button id="actionToggle" aria-pressed="true">Price action</button><button id="daysToggle" aria-pressed="true">Day levels</button><button id="prev" aria-label="One candle back">&#9664;</button><button id="next" aria-label="One candle forward">&#9654;</button><button id="full">Full screen</button></div>
+    </div>
+    <div id="stage"><p id="ohlc" class="small"></p><i id="pulse" aria-hidden="true" hidden></i><div id="chart"></div></div>
+    <p id="hint" class="muted small" style="margin-top:8px">Click any past candle to see what the call was then, and how it ended.</p>
+  </section>
+  <div id="panel">
+    <div><p class="label">Candle size</p><div id="tfs" role="group" aria-label="Candle size"></div>
+      <p id="closing" class="small"></p><div id="progress" aria-hidden="true"><i></i></div></div>
+    <div><p class="label">Draw</p><div id="tools" role="group" aria-label="Drawing tools"></div></div>
+    <section id="boxView" aria-label="Signal and levels"><p class="label">Signal</p><strong id="sign">-</strong><dl id="signLevels"></dl><p class="small muted" id="signNote"></p></section>
+  </div>
+  </div>
+
+  <section id="call" class="hero" aria-label="The call">
+    <div>
+      <div class="row"><span class="pill" id="when">Right now</span><span class="pill"><span id="dot"></span><span id="price"></span><span id="age"></span></span></div>
+      <div class="row" id="rules" role="group" aria-label="Trades from" style="margin-top:12px"><span class="label">Trades from</span><button data-rule="action">Price action</button><button data-rule="box">Box break</button></div>
+      <div id="headline"><div role="status"><p id="verdict">Loading...</p><p id="say"></p></div></div>
+      <p id="now"></p>
+      <p id="newsLine" class="small"></p>
+      <p id="record" class="small"></p>
+      <p class="small">Do not use this for real money: in tests both rules lost after fees on 5 to 15 min candles in almost every market. The options check has only 4 weeks of past prices, too few to prove it helps.</p>
+    </div>
+    <div id="side">
+      <div>
+        <div id="odds" hidden>
+          <div id="split"><i></i></div>
+          <div class="row spread small"><span id="downText"></span><span id="upText"></span></div>
+        </div>
+        <dl id="levels"></dl>
+        <div id="checksBox"><h2 id="checksTitle">Strategies</h2><dl id="checks"></dl></div>
+      </div>
+      <div id="actionBox" hidden>
+        <h2>Price action</h2>
+        <p id="actionSum" class="small"></p>
+        <dl id="actionList"></dl>
+        <h3 class="label" style="margin-top:12px">Today and the bigger picture</h3>
+        <dl id="moreList"></dl>
+        <p class="small">These are the usual signs of big players, not proof: a chart does not show who traded. In tests on more than 1 lakh past signs, price then went the way they pointed about 50% of the time, like a coin toss. Trades from price action use only the breaks of the last swing high or low. On the Indian indexes they are skipped when the first 15 minutes already broke the other way, as those lost more. The other signs did not make trades better, so they are only shown. Setups with a buy or sell area (V Twin, MPL, Ignored QM, Can-Can, Fakeout V3) came out about even after fees in 1,931 past trades, so they give no trades either. The Entry, SL and TP of chart patterns are the textbook ones: over 8,667 past patterns they lost about 21 per 100 risked after fees.</p>
+      </div>
+      <div id="linesBox" hidden>
+        <h2>Lines to watch</h2>
+        <dl id="lineList"></dl>
+        <p class="small">Hit = touched within 20 candles. Reversal odds are the same as at any random price, so do not trade a line on its own.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="options" class="card" aria-labelledby="optTitle">
+    <h2 id="optTitle">Calls and puts</h2>
+    <p id="optNote" class="muted small" role="status"></p>
+    <div id="optSum" hidden><p id="optSide"></p><p id="optWhy" class="small"></p><p id="optGreeks" class="small"></p></div>
+    <div class="scroll" id="optTable" hidden><table><thead>
+      <tr><th colspan="5" scope="colgroup">Calls</th><td></td><th colspan="5" scope="colgroup">Puts</th></tr>
+      <tr><th>Theta</th><th>Delta</th><th>Price, 1 h</th><th>OI, 1 h</th><th>OI</th><th>Strike</th><th>OI</th><th>OI, 1 h</th><th>Price, 1 h</th><th>Delta</th><th>Theta</th></tr></thead><tbody id="optRows"></tbody></table></div>
+    <p class="muted small">Up needs both: more open interest added in puts than in calls, and call prices gaining more than put prices. Delta and theta are shown but do not vote, as they follow from price and time.</p>
+  </section>
+  </div>
+
+  <section id="paper" class="card" data-tab="paper" hidden>
+    <div class="row spread">
+      <h2>Paper trading (pretend money)</h2>
+      <label class="small">Risk per trade ₹ <input id="risk" type="number" min="1" max="100000" step="100" value="1000"></label>
+    </div>
+    <p><strong id="paperMoney"></strong> <span id="paperSum" class="muted small"></span></p>
+    <div class="row"><button id="take" class="main-button">Take this trade</button><span id="takeWhy" class="small"></span></div>
+    <div class="scroll" id="paperTable" hidden><table><thead><tr><th>Market</th><th>Side</th><th>Result</th><th>Status</th><th>Entry</th><th>Stop loss</th><th>Target</th><th>Taken</th></tr></thead><tbody id="paperRows"></tbody></table></div>
+    <p class="muted small"><span id="paperNote" role="status"></span> You enter at the live price. The stop loss and target then work by themselves. <button id="paperReset" class="tiny" hidden>Start again</button></p>
+  </section>
+
+  <section id="year" class="card" data-tab="year" hidden>
+    <div class="row spread"><h2 id="yearTitle">If you had followed every signal</h2><button id="yearRun">Check the last year</button></div>
+    <div class="scroll" id="yearTable" hidden><table><thead><tr><th>Candles</th><th>After fees</th><th>Trades</th><th>Won</th><th>Before fees</th><th>Worst fall</th><th>Period</th></tr></thead><tbody id="yearRows"></tbody></table></div>
+    <p id="yearNote" class="muted small" role="status"></p>
+    <p class="muted small">Takes a trade when a candle closes past the last swing high or low (Price action) or outside the box or zone (Box break), and at least 3 of the 4 strategies agree. Options and big news are not checked here, as old ones are not available. Fees are assumed: 0.1% of the trade's value for Bitcoin, 0.06% for the others. Real orders can fill at a worse price. Past results do not tell you what comes next.</p>
+  </section>
+
+  <section id="events" class="card" data-tab="news" hidden>
+    <h2 id="eventsTitle">Big events</h2>
+    <ul id="eventList"></ul>
+    <p class="muted small">Nobody knows the result in advance. What counts is the result against what people expected: a rate cut everyone saw coming may do nothing. These are common rules, never tested against prices. <span id="datesOld"></span></p>
+  </section>
+
+  <div id="news" data-tab="news" hidden>
+    <section class="card">
+      <h2 id="worldTitle">World events</h2>
+      <div class="meter"><canvas id="worldMeter" aria-hidden="true"></canvas><div><strong id="worldVerdict">Loading...</strong><span id="worldCount" class="muted small"></span></div></div>
+      <ul id="worldList"></ul>
+      <p class="muted small">Uses common rules, such as "costlier oil hurts India". These were never tested against prices, and markets often ignore them.</p>
+    </section>
+    <section class="card">
+      <h2 id="newsTitle">News</h2>
+      <div class="meter"><canvas id="newsMeter" aria-hidden="true"></canvas><div><strong id="newsVerdict">Loading...</strong><span id="newsCount" class="muted small"></span></div></div>
+      <ul id="newsList"></ul>
+      <p class="muted small">Judged by the words in the headline, so some will be wrong. News often comes after the price has already moved.</p>
+    </section>
+  </div>
+</main>
+</div>
+
+<script src="https://unpkg.com/lightweight-charts@5.4.0/dist/lightweight-charts.standalone.production.js" integrity="sha384-oqMcaI4Wk8y8LxBb5ZeIshGgv++WObZxJFlX2Q4YR6G15wDLNptTLuNelkiGmQzX" crossorigin="anonymous"></script>
+<script src="rules.js"></script>
+<script src="signs.js"></script>
+<script src="setups.js"></script>
+<script src="action.js"></script>
+<script src="news.js"></script>
+<script src="events.js"></script>
+<script src="paper.js"></script>
+<script>
+const MARKETS = { BTC: 'Bitcoin', NIFTY: 'Nifty 50', BANKNIFTY: 'Bank Nifty', SENSEX: 'Sensex', CRUDE: 'Crude oil' };
+const TFS = { '5m': '5 min', '15m': '15 min', '1h': '1 hour', '1d': '1 day' };
+const SECONDS = { '1m': 60, '3m': 180, '5m': 300, '15m': 900, '1h': 3600, '1d': 86400 }; // 1 and 3 minutes: only for old paper trades
+// Backtest: average result per trade after fees, in units of the amount risked. Breaks that at least 3 of the 4 strategies agreed with.
+const RECORD = {
+  NIFTY: { '5m': -0.19, '15m': -0.06, '1h': -0.04, '1d': 0.18 },
+  BANKNIFTY: { '5m': -0.10, '15m': -0.14, '1h': -0.07, '1d': 0.09 },
+  SENSEX: { '5m': -0.18, '15m': -0.06, '1h': -0.03, '1d': 0.19 },
+  BTC: { '5m': -0.38, '15m': -0.17, '1h': 0.04, '1d': 0.18 },
+  CRUDE: { '5m': -0.08, '15m': -0.06, '1h': -0.01 }, // Only 11 trades on 1 day candles, too few to judge
+};
+// The same for trades from price action.
+const ACTION_RECORD = {
+  NIFTY: { '5m': -0.16, '15m': -0.04, '1h': -0.04, '1d': 0.04 },
+  BANKNIFTY: { '5m': -0.13, '15m': -0.06, '1h': -0.07, '1d': 0.09 },
+  SENSEX: { '5m': -0.18, '15m': -0.05, '1h': -0.03, '1d': 0.11 },
+  BTC: { '5m': -0.29, '15m': -0.11, '1h': 0.01, '1d': 0.32 },
+  CRUDE: { '5m': -0.07, '15m': 0.05, '1h': -0.11 },
+};
+let UP, DOWN, BLUE, ORANGE, PURPLE, GREY, CARD, DRAWN, INK, CANDLE_UP, CANDLE_DOWN;
+function readColours() { // from the look in style.css
+  const css = getComputedStyle(document.documentElement);
+  [UP, DOWN, BLUE, ORANGE, PURPLE, GREY, CARD, DRAWN, INK, CANDLE_UP, CANDLE_DOWN] = ['up', 'down', 'box', 'stop', 'zone', 'muted', 'card', 'drawn', 'ink', 'candle-up', 'candle-down'].map(n => css.getPropertyValue('--' + n).trim());
+}
+readColours();
+{ const now = new Date(), put = (id, how) => { document.getElementById(id).textContent = now.toLocaleDateString('en-IN', how); }; // the page header
+  put('day', { weekday: 'short' }); put('date', { day: 'numeric', month: 'long' }); put('thisYear', { year: 'numeric' }); }
+const $ = id => document.getElementById(id);
+const money = x => x.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const when = t => new Date(t * 1000).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+const shift = -new Date().getTimezoneOffset() * 60; // the chart library shows UTC, so move times to local
+
+let market = 'BTC', tf = '15m';
+let chart, series, bars = [], priceTime = 0, lines = [], timer, run = 0, lineKey = '';
+let picked = null;  // time of the candle being looked back at, null when live
+let shown = null;   // what is drawn on the chart: { read, i, outcome }
+const saved = {};    // last prices per market and candle size, so switching shows a chart at once
+let worldMood = ''; // 'help', 'hurt' or 'mixed'
+
+async function fetchBars(market, tf, limit) {
+  if (market === 'BTC') {
+    const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=${tf}&limit=${limit}`);
+    if (!r.ok) throw new Error(`Binance answered ${r.status}`);
+    return { bars: (await r.json()).map(k => [k[0] / 1000, +k[1], +k[2], +k[3], +k[4], +k[5]]), priceTime: Date.now() / 1000 };
+  }
+  return getJson(`/api/bars?market=${market}&tf=${tf}`);
+}
+async function getJson(url) {
+  const r = await fetch(url), data = await r.json();
+  if (!r.ok) throw new Error(data.error);
+  return data;
+}
+
+// ---- drawing on the chart ----
+let showLines = true, showAction = true, showTrades = true, showDays = true;
+const lineName = l => l.shape === 'channel' ? `Channel ${l.side === 'support' ? 'bottom' : 'top'}` : `${l.shape === 'level' ? '' : 'Trend '}${l.side}`.replace(/^./, c => c.toUpperCase());
+function linesAt(i) { // lines close enough to matter, nearest first
+  const found = findLines(bars.slice(0, i + 1));
+  if (!found) return [];
+  return found.lines.map(l => ({ ...l, distance: Math.abs(l.price - bars[i].close) / found.size }))
+    .filter(l => l.distance <= 6 || l.shape === 'channel') // a channel keeps both edges
+   .sort((a, b) => a.distance - b.distance)
+    .map(l => ({ ...l, hit: hitChance(l.distance), turn: REVERSE_CHANCE[l.shape],
+      crossed: picked === null && (bars.at(-1).close - l.price) * (l.side === 'support' ? 1 : -1) < 0 }));
+}
+// Price action at candle i: what action.js found, plus the zones near enough to matter and how likely price is to reach them.
+const ACTION_NAME = z => z.gap ? 'Price gap' : z.side > 0 ? 'Big buy zone' : 'Big sell zone';
+function actionAt(i) {
+  if (i < 30) return null;
+  const found = priceAction(bars.slice(0, i + 1)), close = bars[i].close, size = bars.slice(i - 13, i + 1).reduce((s, b) => s + b.high - b.low, 0) / 14;
+  const near = list => list.map(z => ({ ...z, distance: Math.max(0, z.bottom - close, close - z.top) / size })).filter(z => z.distance <= 6).sort((a, b) => a.distance - b.distance);
+  const blocks = near(found.blocks), first = side => blocks.find(z => z.side === side);
+  const zones = [first(1), first(-1), near(found.gaps).map(z => ({ ...z, gap: true }))[0]].filter(Boolean).map(z => ({ ...z, hit: hitChance(z.distance) }));
+  const setup = setupNow(found.setups, i, close, size), covered = z => setup && z.side === setup.side && z.bottom < Math.max(setup.level, setup.sl) && z.top > Math.min(setup.level, setup.sl);
+  return { ...found, zones: zones.filter(z => !covered(z)), setup, signs: actionSigns(found, i, close), more: moreAt(i, found) };
+}
+
+// ---- yesterday, the first 15 minutes, the bigger chart and volume ----
+const BIGGER = { '5m': '1h', '15m': '1h', '1h': '1d' };
+const extra = {}; // per market and candle size: { at, days, big, volumes }, downloaded beside the chart so they never slow it
+async function loadExtra() {
+  const id = market, size = tf, key = id + size, old = extra[key];
+  if (Date.now() - (old?.at ?? 0) < 60000) return;
+  const mine = extra[key] = { ...old, at: Date.now() }, get = t => fetchBars(id, t, 500).then(toBars).catch(() => null);
+  const [days, big, volumes] = await Promise.all([size === '1d' ? null : get('1d'), BIGGER[size] && size !== '1h' ? get(BIGGER[size]) : null, INDEX(id) ? getJson(`/api/volume?market=${id}&tf=${size}`).catch(() => null) : null]);
+  if (days) mine.days = days;
+  if (big ?? (size === '1h' && days)) mine.big = big ?? days;
+  if (volumes) mine.volumes = volumes;
+  if (id === market && size === tf && bars.length) show();
+}
+function moreAt(i, found) {
+  const { days, big, volumes } = extra[market + tf] ?? {}, end = closeOf(bars[i]), done = bars.slice(0, i + 1).map(b => volumes ? { ...b, volume: volumes[b.time] } : b);
+  const yesterday = days && dayBefore(days, bars[i].time, market === 'BTC'), range = isIndex() ? openingRange(done, SECONDS[tf]) : null, last = found.breaks.at(-1);
+  const levels = [...(yesterday ? [['high', "yesterday's high"], ['low', "yesterday's low"], ['close', "yesterday's close"]].map(([k, name]) => ({ price: yesterday[k], name, from: 0 })) : []),
+    ...(range ? [['top', 'the first 15 minutes high'], ['bottom', 'the first 15 minutes low']].map(([k, name]) => ({ price: range[k], name, from: range.until + 1 })) : []),
+    ...found.breaks.filter(b => i - b.at < 60).map(b => ({ price: b.price, name: 'a broken level', from: b.at + 1 })),
+    ...found.blocks.map(z => ({ price: z.side > 0 ? z.top : z.bottom, name: ACTION_NAME(z).toLowerCase(), from: z.at + 1 }))];
+  let candle = null;
+  for (let j = i; j > Math.max(i - 8, 1) && !candle; j--) candle = candleSign(done, j, levels.filter(l => l.from <= j));
+  const finished = big?.filter(b => closeOf(b, SECONDS[BIGGER[tf]]) <= end);
+  let today = i;
+  while (today > 0 && dayNumber(bars[today - 1].time, market === 'BTC') === dayNumber(bars[i].time, market === 'BTC')) today--;
+  return { yesterday, today, range, candle, retest: last && retest(done, last), place: placeInMove(found.turns, bars[i].close),
+    bigger: finished?.length > 30 ? priceAction(finished).trend : 0, volume: last && { ratio: volumeRatio(done, last.at), side: last.side, ago: i - last.at } };
+}
+function paintDays(c, width) { // thin lines for today only, so the older candles stay clear
+  const { yesterday, today, range } = shown.action?.more ?? {}, labels = [], time = chart.timeScale(), height = $('chart').clientHeight - time.height();
+  const line = (price, from, text, dash) => {
+    const y = series.priceToCoordinate(price), x0 = Math.max(0, time.logicalToCoordinate(from)), x1 = time.logicalToCoordinate(shown.i) + 10 * time.options().barSpacing;
+    if (y === null || y < 0 || y > height || x1 < 0) return;
+    c.strokeStyle = GREY; c.lineWidth = 1; c.setLineDash(dash); c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke(); c.setLineDash([]);
+    const end = Math.min(x1, width) - text.length * 6.6;
+    labels.push({ text, colour: GREY, y: y - 5, spots: [x0 + 4, (x0 + end) / 2, end].filter(x => x >= 4) });
+  };
+  if (yesterday) for (const [k, name] of [['high', 'Yesterday high'], ['low', 'Yesterday low']]) line(yesterday[k], today, name, [1, 4]);
+  if (range) { line(range.top, range.from, 'First 15 min high', [6, 4]); line(range.bottom, range.from, 'First 15 min low', [6, 4]); }
+  return labels;
+}
+function moreRows({ yesterday, range, candle, retest, place, bigger, volume }, i) {
+  const rows = [], close = bars[i].close;
+  if (BIGGER[tf]) rows.push([`${TFS[BIGGER[tf]]} chart`, bigger, bigger ? '' : extra[market + tf]?.big ? 'No side yet' : 'Loading', bigger ? `The bigger chart is stepping ${bigger > 0 ? 'up' : 'down'}.` : '']);
+  if (yesterday) rows.push(["Yesterday's range", close > yesterday.high ? 1 : close < yesterday.low ? -1 : 0, `${money(yesterday.low)} - ${money(yesterday.high)}`, `Price is ${close > yesterday.high ? 'above' : close < yesterday.low ? 'below' : 'inside'} it. Yesterday closed at ${money(yesterday.close)}.`]);
+  if (range) rows.push(['First 15 minutes', range.side, `${money(range.bottom)} - ${money(range.top)}`, range.side ? `Broke ${range.side > 0 ? 'up' : 'down'} ${since(i - range.at)}.${byAction() ? ' Trades the other way are skipped today.' : ''}` : 'Not broken yet.']);
+  if (place) rows.push([place.part < .5 ? 'Cheap half' : 'Expensive half', 0, `${Math.round(place.part * 100)}%`, `0% is the low and 100% the high of the last big move, ${money(place.bottom)} to ${money(place.top)}.`]);
+  if (volume?.ratio) rows.push([volume.ratio >= 1.5 ? 'Strong volume' : volume.ratio < 1 ? 'Weak volume' : 'Normal volume', 0, `${volume.ratio.toFixed(1)}x`, `On the break ${volume.side > 0 ? 'up' : 'down'} ${since(volume.ago)}, against the 20 candles before it.${INDEX(market) ? ' From the futures.' : ''}`]);
+  if (retest && i - retest.at <= 20) rows.push(['Retest held', retest.side, '', `Price came back to ${money(retest.price)} and turned ${retest.side > 0 ? 'up' : 'down'} again ${since(i - retest.at)}.`]);
+  if (candle) rows.push([candle.name, candle.side, '', `At ${candle.level}, ${money(candle.price)}, ${since(i - candle.at)}.`]);
+  return rows;
+}
+function paintAction(c, width) { // structure breaks, stop hunts and the pattern; the zones are drawn behind the candles
+  const a = shown.action, labels = [], i = shown.i;
+  if (!a) return labels;
+  const x = n => chart.timeScale().logicalToCoordinate(n), y = p => series.priceToCoordinate(p);
+  const label = (text, colour, px, py, step) => { if (px > -60 && px < width) labels.push({ text, colour, x: Math.min(Math.max(px, 4), width - 150), y: py, step }); };
+  for (const z of a.zones) if (y(z.top) !== null) label(ACTION_NAME(z), z.side > 0 ? UP : DOWN, x(z.from) + 4, z.side > 0 ? y(z.bottom) + 14 : y(z.top) - 5, z.side > 0 ? 15 : -15);
+  c.lineWidth = 1.2; c.lineJoin = 'round';
+  for (const b of a.breaks.slice(-2)) { // from the turning point to the candle that closed beyond it
+    if (y(b.price) === null) continue;
+    c.strokeStyle = b.side > 0 ? UP : DOWN; c.setLineDash([2, 3]);
+    c.beginPath(); c.moveTo(x(b.from), y(b.price)); c.lineTo(x(b.at), y(b.price)); c.stroke();
+    label(`${b.turn ? 'Turn' : 'Break'} ${b.side > 0 ? 'up' : 'down'}`, c.strokeStyle, x(b.from), y(b.price) - 5 * b.side + (b.side > 0 ? 0 : 9), -15 * b.side);
+  }
+  c.setLineDash([]);
+  const z = a.setup;
+  if (z && y(z.level) !== null && y(z.sl) !== null) { // from where price left the level to a little past now
+    const from = x(z.at), end = x(i) + 8 * chart.timeScale().options().barSpacing, colour = z.side > 0 ? UP : DOWN;
+    c.globalAlpha = .16; c.fillStyle = colour; c.fillRect(from, Math.min(y(z.level), y(z.sl)), end - from, Math.abs(y(z.level) - y(z.sl))); c.globalAlpha = 1;
+    c.strokeStyle = colour; c.beginPath(); c.moveTo(from, y(z.level)); c.lineTo(end, y(z.level)); c.stroke();
+    const text = `${setupName(z)}: ${z.side > 0 ? 'buy' : 'sell'} area`;
+    if (end > 0 && from < width) labels.first = [{ text, colour, x: Math.max(4, Math.min(end, width) - text.length * 6.6), y: y(z.level) + (z.side > 0 ? 13 : -5), step: z.side > 0 ? 15 : -15 }]; // written first, so it stays on its line
+  }
+  const hunt = a.sweeps.at(-1);
+  if (hunt && i - hunt.at <= 20 && y(hunt.price) !== null) {
+    const tip = y(hunt.side < 0 ? bars[hunt.at].high : bars[hunt.at].low);
+    c.strokeStyle = ORANGE; c.beginPath(); c.arc(x(hunt.at), tip, 6, 0, 7); c.stroke();
+    label('Stop hunt', ORANGE, x(hunt.at) + 10, tip + 4, hunt.side < 0 ? -15 : 15);
+  }
+  if (a.pattern && !z) { // one drawing at a time; the pattern stays in the list
+    const p = a.pattern, spots = p.points.map(q => [x(q.i), y(q.p)]), side = p.dir ?? p.side;
+    if (spots.every(q => q[1] !== null)) {
+      c.strokeStyle = INK; c.fillStyle = INK; c.lineWidth = 1.6;
+      c.beginPath(); spots.forEach(q => c.lineTo(...q)); c.stroke();
+      for (const q of spots) { c.beginPath(); c.arc(...q, 3, 0, 7); c.fill(); }
+      c.setLineDash([5, 4]); c.lineWidth = 1.2; // the lines price has to close beyond
+      for (const d of p.either ? [1, -1] : [p.side]) { const e = p.edge[d], end = (p.done ?? i) + (p.done ? 0 : 5); c.beginPath(); const begin = p.from ?? p.points[0].i; c.moveTo(x(begin), y(edgeAt(e, begin))); c.lineTo(x(end), y(edgeAt(e, end))); c.stroke(); }
+      c.setLineDash([]);
+      const plan = patternPlan(p, i), end = x(i) + 8 * chart.timeScale().options().barSpacing;
+      if (plan && (!p.done || i - p.done <= 10)) for (const [name, price, colour] of [['TP', plan.tp, UP], ['Entry', plan.entry, INK], ['SL', plan.sl, DOWN]]) if (y(price) !== null) {
+        c.strokeStyle = colour; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(x(i), y(price)); c.lineTo(end, y(price)); c.stroke(); c.setLineDash([]);
+        if (end > 0) (labels.first ??= []).push({ text: name, colour, x: x(i) + 8, y: y(price) - 4, step: (price > plan.entry ? -1 : 1) * 14 });
+      }
+      const top = spots.reduce((m, q) => q[1] < m[1] ? q : m);
+      label(`${p.name}${side > 0 ? ' ▲' : side < 0 ? ' ▼' : ''}`, INK, top[0] - 30, top[1] - 12, -15);
+    }
+  }
+  return [...labels.first ?? [], ...labels];
+}
+function listAction(i) {
+  const a = shown.action;
+  $('actionBox').hidden = !a;
+  if (!a) return;
+  const up = a.signs.filter(s => s.side > 0).length, all = a.signs.length, down = all - up, p = a.pattern, last = a.breaks.at(-1), hunt = a.sweeps.at(-1), rows = [];
+  $('actionSum').textContent = !all ? 'No clear sign now.' : up === down ? 'The signs point both ways.' : `${Math.max(up, down)} of ${all} sign${all === 1 ? ' points' : 's point'} ${up > down ? 'up' : 'down'}.`;
+  if (last) rows.push([a.trend > 0 ? 'Stepping up' : 'Stepping down', a.trend, '', `${last.turn ? 'Turned' : 'Broke'} ${last.side > 0 ? 'above' : 'below'} ${money(last.price)} ${since(i - last.at)}.`]);
+  if (p) {
+    const edge = d => money(edgeAt(p.edge[d], i)), plan = patternPlan(p, i), kind = patternKind(p.name);
+    rows.push([p.name, p.dir ?? p.side, '', p.done ? `Broke ${p.dir > 0 ? 'up' : 'down'} ${since(i - p.done)}.` : p.either ? `Still forming. Breaks above ${edge(1)} or below ${edge(-1)}.` : `Still forming. Confirmed ${p.side > 0 ? 'above' : 'below'} ${edge(p.side)}, cancelled ${p.side > 0 ? 'below' : 'above'} ${edge(-p.side)}.`]);
+    rows.at(-1)[3] = `${kind && kind + '. '}${rows.at(-1)[3]}${plan ? ` Entry ${money(plan.entry)}, SL ${money(plan.sl)}, TP ${money(plan.tp)}.` : ''}`;
+  }
+  const z = a.setup;
+  if (z) {
+    const back = `closes back ${z.side > 0 ? 'above' : 'below'} it`, plan = `SL ${money(z.sl)}, target about ${money(z.level * 3 - z.sl * 2)}.`;
+    rows.push([setupName(z), z.side, `${z.side > 0 ? 'Buy' : 'Sell'} area ${money(z.level)}`, z.turned ? `Price turned ${z.side > 0 ? 'up' : 'down'} from it ${since(i - z.turned)}. ${plan}` : z.hit !== undefined ? `Price is at it now. Wait until a candle ${back}. ${plan}` : `Seen early, ${since(i - z.at)}. If price comes back and a candle ${back}: ${plan}`]);
+  }
+  if (hunt && i - hunt.at <= 20) rows.push(['Stop hunt', hunt.side, '', `Price poked ${hunt.side < 0 ? 'above' : 'below'} ${money(hunt.price)} ${since(i - hunt.at)}, then closed back.`]);
+  for (const z of a.zones) rows.push([ACTION_NAME(z), z.side, `${money(z.bottom)} - ${money(z.top)}`, z.distance === 0 ? 'Price is in it now.' : `${z.hit}% chance price reaches it within 20 candles.`]);
+  fillSigns('actionList', rows);
+  fillSigns('moreList', moreRows(a.more, i));
+}
+function fillSigns(id, rows) {
+  $(id).replaceChildren(...rows.map(([name, side, text, more]) => {
+    const row = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd'), small = document.createElement('small');
+    row.dataset.way = side > 0 ? 'up' : side < 0 ? 'down' : '';
+    dt.textContent = name; dd.textContent = text || (side > 0 ? '▲ Up' : side < 0 ? '▼ Down' : 'Either way'); small.textContent = more;
+    row.append(dt, dd, small);
+    return row;
+  }));
+}
+const targetOf = r => r.entry + 2 * (r.entry - r.sl);
+const overlay = {
+  attached({ requestUpdate }) { this.redraw = requestUpdate; },
+  paneViews: () => [
+    { zOrder: () => 'bottom', renderer: () => ({ draw: target => target.useMediaCoordinateSpace(paint) }) },
+    { zOrder: () => 'top', renderer: () => ({ draw: target => target.useMediaCoordinateSpace(s => { if (shown?.read) writeLabels(s.context, [...(showAction ? paintAction(s.context, s.mediaSize.width) : []), ...(showTrades ? tradeLabels() : []), ...(showLines ? paintLines(s.context, s.mediaSize.width) : []), ...(showDays ? paintDays(s.context, s.mediaSize.width) : [])]); paintDrawings(s.context, s.mediaSize.width); }) }) },
+  ],
+};
+function placePulse() { // the glowing dot at the live price, just right of the candle so it never hides it, moved whenever the chart is drawn
+  const time = chart.timeScale(), x = drawn && time.logicalToCoordinate(bars.length - 1), y = drawn && series.priceToCoordinate(drawn.close);
+  const on = !!drawn && Date.now() / 1000 - priceTime < 120 && x > 0 && x < time.width() && y > 0;
+  $('pulse').hidden = !on;
+  if (on) { $('pulse').style.transform = `translate(${x + Math.min(time.options().barSpacing * .72, 18) / 2 + 6}px, ${y}px)`; $('pulse').style.color = drawn.close >= drawn.open ? UP : DOWN; }
+}
+function paint({ context: c, mediaSize }) {
+  placePulse();
+  if (!shown?.read) return;
+  const { read, i, outcome } = shown;
+  const gap = chart.timeScale().options().barSpacing;
+  const x = n => chart.timeScale().logicalToCoordinate(Math.floor(n)) + (n % 1) * gap, y = p => series.priceToCoordinate(p);
+  const box = (from, to, p1, p2, colour) => {
+    const x0 = x(from), x1 = x(to), y0 = y(p1), y1 = y(p2);
+    if (y0 === null || y1 === null) return;
+    c.fillStyle = colour + '22'; c.strokeStyle = colour + '66'; c.lineWidth = 1;
+    c.beginPath(); c.roundRect(x0, Math.min(y0, y1), x1 - x0, Math.abs(y1 - y0), 4); c.fill(); c.stroke();
+  };
+  if (showAction) for (const z of shown.action?.zones ?? []) { // strong zones, and gaps with a dashed edge
+    if (z.gap) c.setLineDash([3, 3]);
+    box(Math.max(z.from, 0), i + 10.5, z.top, z.bottom, z.side > 0 ? UP : DOWN);
+    c.setLineDash([]);
+  }
+  if (read.top === undefined || read.stops) return paintTrade(c, mediaSize, x, y, box); // price action has levels, not a box
+  const taken = read.entry !== undefined, start = taken ? read.since : read.at, until = taken ? read.at : i, colour = (read.from ?? read.kind) === 'zone' ? PURPLE : BLUE;
+  box(start - ((read.from ?? read.kind) === 'zone' ? 0 : read.count) + .5, taken ? until + .5 : Math.max(until, start) + 10.5, read.top, read.bottom, colour);
+  paintTrade(c, mediaSize, x, y, box);
+}
+function paintTrade(c, mediaSize, x, y, box) {
+  const { i, outcome } = shown;
+  for (const t of showTrades ? shown.trades : shown.trades.filter(t => shown.trade && t.at === shown.read.at)) {
+    const up = t.kind === 'long', b = bars[t.at], tip = y(up ? b.low : b.high), way = up ? 1 : -1, end = tradeEnd(t);
+    c.globalAlpha = t.why ? .55 : 1; c.setLineDash(t.why ? [4, 4] : []); // dashed: options or news stopped it
+    if (t === shown.trades.at(-1)) { // older trades keep only their arrow, so the candles stay clear
+      box(t.at + .5, end, t.entry, targetOf(t), UP);
+      box(t.at + .5, end, t.entry, t.sl, DOWN);
+    }
+    c.setLineDash([]);
+    c.fillStyle = up ? UP : DOWN; // arrow at the candle that broke out
+    c.beginPath(); c.moveTo(x(t.at), tip + 7 * way); c.lineTo(x(t.at) - 7, tip + 19 * way); c.lineTo(x(t.at) + 7, tip + 19 * way); c.fill();
+    c.globalAlpha = 1;
+  }
+  if (picked === null) return;
+  c.strokeStyle = GREY; c.lineWidth = 1; c.setLineDash([4, 4]);
+  for (const n of [i, outcome?.r !== undefined ? outcome.end : null]) {
+    if (n === null) continue;
+    c.beginPath(); c.moveTo(x(n), 0); c.lineTo(x(n), mediaSize.height); c.stroke();
+  }
+  c.setLineDash([]);
+}
+
+const tradeEnd = t => t.result === 'open' ? Math.max(t.at + 13, shown.i + 3) : Math.max(t.end + .5, t.at + 3); // the last candle its box reaches
+function tradeLabels() { // the newest trade gets its prices, older ones only how they ended
+  const time = chart.timeScale(), labels = [], y = p => series.priceToCoordinate(p), ENDS = { open: 'open', sl: 'hit SL', target: 'hit target', 'day end': 'closed at day end' };
+  for (const t of [...shown.trades].reverse()) {
+    const x = time.logicalToCoordinate(t.at) + time.options().barSpacing / 2 + 4, up = t.kind === 'long', newest = t === shown.trades.at(-1), top = y(up ? targetOf(t) : t.sl), bottom = y(up ? t.sl : targetOf(t));
+    if (top === null || bottom === null || t.why && !newest) continue;
+    const add = (text, colour, y, step) => labels.push({ text, colour, x: Math.min(x, time.width() - text.length * 7.2), y, step }); // about 7 px a letter, so it stays on a phone
+    const name = `${t.kind.toUpperCase()}${newest ? ` ${money(t.entry)}` : ''}, ${t.why.startsWith('the options are still') ? 'checking options' : t.why ? 'not taken' : ENDS[t.result]}`;
+    if (!newest) { const tip = y(up ? bars[t.at].low : bars[t.at].high); if (tip !== null) add(name, up ? UP : DOWN, up ? tip + 32 : tip - 24, up ? 15 : -15); continue; }
+    add(name, INK, y(t.entry) - 5, -15);
+    add(`${up ? 'Target' : 'SL'} ${money(up ? targetOf(t) : t.sl)}`, up ? UP : DOWN, top - 5, -15);
+    add(`${up ? 'SL' : 'Target'} ${money(up ? t.sl : targetOf(t))}`, up ? DOWN : UP, bottom + 14, 15);
+  }
+  return labels;
+}
+function paintLines(c, width) {
+  const time = chart.timeScale(), gap = time.options().barSpacing, x = n => time.logicalToCoordinate(n);
+  c.font = '500 12px Geist, system-ui, sans-serif';
+  const labels = [], [e1, e2] = shown.lines.filter(l => l.shape === 'channel');
+  if (e2) {
+    const corner = (l, n) => [n > shown.i ? x(shown.i) + 20 * gap : x(n), series.priceToCoordinate(l.price + l.slope * (n - shown.i))];
+    const corners = [corner(e1, e1.from), corner(e1, shown.i + 20), corner(e2, shown.i + 20), corner(e2, e2.from)];
+    if (corners.every(p => p[1] !== null)) {
+      c.fillStyle = BLUE + '0b'; c.beginPath(); corners.forEach(p => c.lineTo(...p)); c.fill();
+    }
+  }
+  for (const l of shown.lines) {
+    const end = shown.i + 20, at = n => series.priceToCoordinate(l.price + l.slope * (n - shown.i));
+    const x0 = x(l.from), x1 = x(shown.i) + 20 * gap, y0 = at(l.from), y1 = at(end);
+    if (y0 === null || y1 === null) continue;
+    c.strokeStyle = c.fillStyle = l.side === 'support' ? UP : DOWN;
+    c.lineWidth = 1.2; c.setLineDash(l.shape === 'trend' ? [8, 4] : []);
+    c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
+    for (const n of l.hits ?? []) { c.beginPath(); c.arc(x(n), at(n), 3, 0, 7); c.fill(); } // where candles touched a channel edge
+    // name it near its visible left end
+    const lx = Math.min(Math.max(x0, 4), width - 150), ly = y0 + (y1 - y0) * (lx - x0) / (x1 - x0);
+    labels.push({ text: `${lineName(l)} ${l.crossed ? 'crossed' : l.hit + '%'}`, colour: c.fillStyle, x: lx + 2, y: l.side === 'support' ? ly + 15 : ly - 6, step: l.side === 'support' ? 15 : -15 });
+  }
+  c.setLineDash([]);
+  return labels;
+}
+function writeLabels(c, labels) {
+  c.font = '500 12px Geist, system-ui, sans-serif';
+  c.strokeStyle = CARD; c.lineWidth = 4; c.lineJoin = 'round';
+  const placed = [];
+  labels.forEach(t => {
+    if (t.spots) { // tied to its line, so it takes the first free spot on it or stays away
+      t.x = t.spots.find(x => !placed.some(o => x < o.x + o.text.length * 6.6 + 6 && o.x < x + t.text.length * 6.6 + 6 && Math.abs(o.y - t.y) < 14));
+      if (t.x === undefined) return;
+    } else while (placed.some(o => Math.abs(o.x - t.x) < 150 && Math.abs(o.y - t.y) < 14)) t.y += t.step;
+    placed.push(t);
+    c.fillStyle = t.colour;
+    c.strokeText(t.text, t.x, t.y); c.fillText(t.text, t.x, t.y);
+  });
+}
+
+// ---- the user's own drawings ----
+const TOOLS = { level: 'Level', trend: 'Trend line', channel: 'Channel', box: 'Box', measure: 'Measure', erase: 'Erase' };
+const HINT = { level: 'Click a price to draw a level.', trend: 'Click the first point, then the second.', channel: 'Click two points along one side, then a point on the other side.', box: 'Click one corner, then the opposite corner.', measure: 'Click where the move starts, then where it ends.', erase: 'Click a drawing to remove it.' };
+const IDLE = $('hint').textContent;
+let source = {}; // where the shown prices come from: { source, rate, note, closes }
+function idle() {
+  const from = source.source ?? '';
+  return [root.dataset.candles === 'smooth' && 'Smooth trend shows averages, not real prices.', IDLE, from.startsWith('Upstox') && `Live prices from ${from}.`, source.note && `${source.note} Showing delayed prices.`,
+    market === 'CRUDE' && from === 'Yahoo' && 'This is the US crude price turned into rupees, about 10 minutes late, so MCX can differ a little.'].filter(Boolean).join(' ');
+}
+function setSource({ source: name, rate, note, closes }) {
+  source = { source: name, rate, note, closes };
+  if (!tool) $('hint').textContent = idle();
+}
+
+// ---- time left until the candle closes ----
+function clock() { // '' when the market is closed
+  const now = Date.now() / 1000, s = SECONDS[tf];
+  if (!bars.length || now - priceTime > 1200 || (source.closes && now >= source.closes)) return '';
+  if (market !== 'BTC' && tf === '1d' && !source.closes) return '';
+  const start = bars.at(-1).time, end = market !== 'BTC' && tf === '1d' ? source.closes
+    : Math.min(start + s * (Math.floor((now - start) / s) + 1), source.closes ?? Infinity);
+  const t = Math.max(0, Math.floor(end - now)), two = n => String(n).padStart(2, '0'), m = Math.floor(t / 60);
+  return `${m >= 60 ? `${Math.floor(m / 60)}:${two(m % 60)}` : m}:${two(t % 60)}`;
+}
+function startCandle() { // the next candle starts on time at the last price, without waiting for the download, which then corrects it
+  const last = bars.at(-1), now = Date.now() / 1000, next = last?.time + SECONDS[tf];
+  if (!last || market === 'BTC' || tf === '1d' || !source.closes || next >= source.closes) return; // Bitcoin's trades start its candles
+  if (now < next || now >= next + SECONDS[tf] || now - priceTime > 15) return;
+  addBar({ time: next, open: last.close, high: last.close, low: last.close, close: last.close });
+  show();
+}
+function showClock() {
+  const text = clock();
+  $('closing').textContent = text && `Candle closes in ${text}`;
+  $('progress').hidden = !text;
+  $('progress').firstChild.style.width = text ? `${Math.min(100, (Date.now() / 1000 - bars.at(-1).time) / SECONDS[tf] * 100)}%` : 0;
+  series.applyOptions({ title: text }); // beside the live price on the price scale
+}
+let tool = '', first = null, second = null, hover = null; // first and second: points clicked so far, hover: point under the mouse
+let drawings = {};                         // market: [{ tool, a, b, w }], w is a channel's width in price, points are { t: time, p: price } so they fit every candle size
+const undo = [];                           // earlier versions of all drawings
+try { drawings = JSON.parse(localStorage.getItem('drawings')) ?? {}; } catch {}
+const mine = () => drawings[market] ?? [];
+
+// shortcut: a point drawn right of the last candle can shift a little when a new trading day starts
+const timeAt = n => { const last = bars.length - 1, s = SECONDS[tf]; return n < 0 ? bars[0].time + n * s : n > last ? bars[last].time + (n - last) * s : bars[n].time; };
+function indexOf(t) {
+  const last = bars.length - 1, s = SECONDS[tf];
+  if (t < bars[0].time) return Math.floor((t - bars[0].time) / s);
+  if (t >= bars[last].time + s) return last + Math.floor((t - bars[last].time) / s);
+  return bars.findLastIndex(b => b.time <= t);
+}
+const xy = ({ t, p }) => ({ x: chart.timeScale().logicalToCoordinate(indexOf(t)), y: series.priceToCoordinate(p) });
+function pointAt(e) { // sticks to a candle's open, high, low or close when close to it
+  if (!e.point || e.logical === undefined || !bars.length) return null;
+  const n = Math.round(e.logical), b = bars[n];
+  const near = b ? [b.open, b.high, b.low, b.close].map(p => [Math.abs(series.priceToCoordinate(p) - e.point.y), p]).sort((x, y) => x[0] - y[0])[0] : [99];
+  const p = near[0] <= 8 ? near[1] : series.coordinateToPrice(e.point.y);
+  return p > 0 ? { t: timeAt(n), p } : null;
+}
+function widthTo(p) { // from the line through first and second, up or down to p
+  const a = indexOf(first.t), b = indexOf(second.t);
+  return p.p - first.p - (second.p - first.p) * (indexOf(p.t) - a) / (b - a);
+}
+const farSide = d => [d.a, d.b].map(q => xy({ t: q.t, p: q.p + d.w })); // a channel's other line
+function paintDrawings(c, width) {
+  if (!bars.length) return;
+  const all = [...mine()];
+  if (first && hover) all.push({ tool, a: first, b: second ?? hover, w: second ? widthTo(hover) : 0 });
+  c.font = '500 12px Geist, system-ui, sans-serif'; c.lineJoin = 'round';
+  const write = (text, x, y) => { c.strokeStyle = CARD; c.lineWidth = 4; c.strokeText(text, x, y); c.fillText(text, x, y); };
+  for (const d of all) {
+    const a = xy(d.a), b = d.b && xy(d.b), change = d.b ? d.b.p - d.a.p : 0;
+    if (a.y === null || (b && b.y === null)) continue;
+    c.setLineDash([]); c.lineWidth = 2;
+    c.strokeStyle = c.fillStyle = d.tool === 'measure' ? (change >= 0 ? UP : DOWN) : DRAWN;
+    if (d.tool === 'level') {
+      c.beginPath(); c.moveTo(0, a.y); c.lineTo(width, a.y); c.stroke();
+      write(money(d.a.p), 6, a.y - 6);
+    } else if (d.tool === 'trend') {
+      c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke();
+    } else if (d.tool === 'channel') {
+      const [a2, b2] = farSide(d);
+      if (a2.y === null || b2.y === null) continue;
+      c.globalAlpha = .1; c.beginPath(); for (const p of [a, b, b2, a2]) c.lineTo(p.x, p.y); c.fill(); c.globalAlpha = 1;
+      c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.moveTo(a2.x, a2.y); c.lineTo(b2.x, b2.y); c.stroke();
+    } else {
+      c.globalAlpha = .13; c.fillRect(a.x, a.y, b.x - a.x, b.y - a.y); c.globalAlpha = 1;
+      c.lineWidth = 1.5; c.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+      if (d.tool === 'measure') {
+        const sign = change >= 0 ? '+' : '', candles = Math.abs(indexOf(d.b.t) - indexOf(d.a.t));
+        write(`${sign}${money(change)} (${sign}${(change / d.a.p * 100).toFixed(2)}%), ${candles} candle${candles === 1 ? '' : 's'}`, Math.min(a.x, b.x) + 4, Math.min(a.y, b.y) - 6);
+      }
+    }
+  }
+}
+function touches(d, { x, y }) {
+  const a = xy(d.a), b = d.b && xy(d.b);
+  if (d.tool === 'level') return Math.abs(y - a.y) <= 8;
+  if (d.tool === 'channel') {
+    const k = (x - a.x) / (b.x - a.x), [a2, b2] = farSide(d), y1 = a.y + k * (b.y - a.y), y2 = a2.y + k * (b2.y - a2.y);
+    return k >= 0 && k <= 1 && y >= Math.min(y1, y2) - 8 && y <= Math.max(y1, y2) + 8;
+  }
+  if (d.tool !== 'trend') return x >= Math.min(a.x, b.x) - 6 && x <= Math.max(a.x, b.x) + 6 && y >= Math.min(a.y, b.y) - 6 && y <= Math.max(a.y, b.y) + 6;
+  const dx = b.x - a.x, dy = b.y - a.y, k = Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(x - a.x - k * dx, y - a.y - k * dy) <= 8;
+}
+function setTool(name) {
+  tool = name; first = second = hover = null;
+  document.querySelectorAll('[data-tool]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === tool));
+  $('hint').textContent = HINT[tool] ?? idle();
+  $('undo').disabled = !undo.length; $('clear').disabled = !mine().length;
+  overlay.redraw?.();
+}
+function keep(next) { // next: the new list for this market
+  undo.push(drawings); drawings = { ...drawings, [market]: next };
+  store();
+}
+function store() {
+  let note = '';
+  try { localStorage.setItem('drawings', JSON.stringify(drawings)); } catch { note = 'This drawing could not be saved, so it will be gone after a refresh.'; }
+  setTool('');
+  if (note) $('hint').textContent = note;
+}
+function draw(e) {
+  if (tool === 'erase') {
+    const n = e.point ? mine().findLastIndex(d => touches(d, e.point)) : -1;
+    if (n >= 0) keep(mine().filter((_, i) => i !== n));
+    return;
+  }
+  const point = pointAt(e);
+  if (!point) return;
+  if (tool === 'level') keep([...mine(), { tool, a: point }]);
+  else if (first && tool === 'channel') {
+    if (second) { const w = widthTo(point); if (w) keep([...mine(), { tool, a: first, b: second, w }]); }
+    else if (indexOf(point.t) !== indexOf(first.t)) { second = hover = point; $('hint').textContent = 'Now click the other side of the channel. Press Esc to cancel.'; }
+  }
+  else if (first) keep([...mine(), { tool, a: first, b: point }]);
+  else { first = hover = point; $('hint').textContent = 'Now click the second point. Press Esc to cancel.'; }
+}
+const icon = d => `<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="${d}"/></svg>`;
+const ICON = { level: 'M2 10h16', trend: 'M3 16L17 4', channel: 'M2 12L14 3M6 17l12-9', box: 'M3 5h14v10H3z', measure: 'M10 2v16M7 5l3-3 3 3M7 15l3 3 3-3', erase: 'M4 4l12 12M16 4L4 16', undo: 'M7 4L3 8l4 4M3 8h9a5 4 0 0 1 0 8H8', clear: 'M4 6h12M8 6V3h4v3M6 6l1 11h6l1-11' };
+for (const [id, name] of Object.entries(TOOLS)) {
+  const b = document.createElement('button');
+  b.dataset.tool = id; b.innerHTML = icon(ICON[id]) + name; b.setAttribute('aria-pressed', false);
+  b.onclick = () => setTool(tool === id ? '' : id);
+  $('tools').append(b);
+}
+for (const [id, name, run] of [['undo', 'Undo', () => { drawings = undo.pop(); store(); }], ['clear', 'Clear', () => keep([])]]) {
+  const b = document.createElement('button');
+  b.id = id; b.innerHTML = icon(ICON[id]) + name; b.onclick = run;
+  $('tools').append(b);
+}
+
+// ---- big events ----
+const left = ms => { const m = Math.max(1, Math.round(ms / 60000)); return m < 60 ? `in ${m} min` : m < 2880 ? `in ${Math.round(m / 60)} h` : `in ${Math.round(m / 1440)} days`; };
+function showEvents() {
+  const now = Date.now(), list = upcoming(market, now), soon = list.filter(e => e.time - now < 86400000);
+  $('warn').className = soon.length ? 'on' : 'muted';
+  $('warn').textContent = soon.length
+    ? `⚠ ${soon.map(e => `${e.name} ${e.live ? 'is happening now' : left(e.time - now)}`).join('. ')}. Price can jump past a stop loss.`
+    : list.length ? `Next big event: ${list[0].name}, ${left(list[0].time - now)}.` : '';
+  $('eventsTitle').textContent = `Big events for ${MARKETS[market]}`;
+  $('datesOld').textContent = now > DATES_UNTIL ? 'The saved dates are running out, so some events may be missing.' : '';
+  $('eventList').replaceChildren(...list.slice(0, 5).map(e => {
+    const li = document.createElement('li'), head = document.createElement('div'), name = document.createElement('strong'), time = document.createElement('div'), body = document.createElement('div');
+    name.textContent = e.name; time.className = 'muted small';
+    time.textContent = `${when(e.time / 1000)}, ${e.live ? 'happening now' : left(e.time - now)}`;
+    if (e.sides) e.sides.forEach((text, n) => {
+      const p = document.createElement('p'), tag = document.createElement('span');
+      tag.className = n ? 'bad' : 'good'; tag.textContent = n ? '▼ Bad' : '▲ Good';
+      p.append(tag, text); body.append(p);
+    });
+    else body.textContent = 'No good or bad side. Price often swings sharply in the last hours, and options can lose their value fast.';
+    head.append(name, time); li.append(head, body);
+    return li;
+  }));
+}
+
+function sharpen(canvas) { // match the canvas to the screen's pixels
+  const w = canvas.clientWidth, h = canvas.clientHeight, k = devicePixelRatio || 1, c = canvas.getContext('2d');
+  canvas.width = w * k; canvas.height = h * k;
+  c.scale(k, k);
+  return { c, w, h };
+}
+
+// Half circle, coloured from the middle to a knob. value runs from -1 (bad) to 1 (good), null means no reading.
+function drawMeter(canvas, value) {
+  const { c, w, h } = sharpen(canvas), r = w / 2 - 10, cx = w / 2, cy = h - 8, middle = Math.PI * 1.5;
+  if (r <= 0) return;
+  const arc = (from, to, colour, width) => { c.strokeStyle = colour; c.lineWidth = width; c.beginPath(); c.arc(cx, cy, r, Math.min(from, to), Math.max(from, to)); c.stroke(); };
+  arc(Math.PI, Math.PI * 2, INK + '59', 2);
+  if (value === null) return;
+  const at = Math.PI * (1.5 + value * .48);
+  arc(middle, at, value < 0 ? DOWN : UP, 5);
+  c.fillStyle = INK; c.beginPath(); c.arc(cx + Math.cos(at) * r, cy + Math.sin(at) * r, 7, 0, 7); c.fill();
+}
+const needles = {}, redraw = (id, value) => drawMeter($(id), value);
+function setMeter(id, value) {
+  if (needles[id] === value) return;
+  const from = needles[id] ?? 0, begin = performance.now();
+  needles[id] = value;
+  const still = value === null || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  redraw(id, still ? value : from);
+  if (still) return;
+  const step = t => {
+    if (needles[id] !== value) return;
+    const k = Math.min(1, Math.max(0, (t - begin) / 700));
+    redraw(id, from + (value - from) * (1 - (1 - k) ** 3));
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+// ---- the call ----
+const isIndex = () => INDEX(market);
+const finishedCount = () => bars.filter(b => b.time + SECONDS[tf] <= priceTime).length;
+
+const since = n => n === 0 ? 'on the last candle' : n === 1 ? '1 candle ago' : `${n} candles ago`;
+function resultText({ result, r }) {
+  return { open: 'the trade is still open.', none: 'too late in the day to trade it.', target: 'it hit the target. Made about 200 per 100 risked, before fees.',
+    sl: `it hit the stop loss. Lost about ${Math.abs(r * 100).toFixed(0)} per 100 risked, before fees.`,
+    'day end': `it was closed at the end of the day. ${r >= 0 ? 'Made' : 'Lost'} about ${Math.abs(r * 100).toFixed(0)} per 100 risked, before fees.` }[result];
+}
+const RULES = { box: follow, action: followAction };
+let rule = 'action';
+try { if (RULES[localStorage.getItem('rule')]) rule = localStorage.getItem('rule'); } catch {}
+const byAction = () => rule === 'action';
+const callAt = i => { const c = RULES[rule](bars.slice(0, i + 1), isIndex() && tf !== '1d'); return { ...c, trades: c.trades.filter(agreed) }; }; // the call as it stood when candle i closed
+const closeOf = (b, seconds = SECONDS[tf]) => Math.min(b.time + seconds, isIndex() ? Math.floor((b.time + 19800) / 86400) * 86400 + 36000 : Infinity); // when a candle ends; indexes stop at 3:30 pm
+
+// ---- options: what calls and puts did in the hour before a candle closed ----
+const optionReads = {}; // market + time: the server's answer, { wait: true } while it loads, { off: true } when options are not used
+function optionsAt(b) {
+  if (market === 'BTC' || tf === '1d') return { off: true };
+  const id = market, at = closeOf(b), key = id + at;
+  if (!optionReads[key]) {
+    optionReads[key] = { wait: true };
+    getJson(`/api/options?market=${id}&at=${at}&spot=${b.close}`).catch(() => ({ failed: true, side: null })).then(d => {
+      optionReads[key] = d;
+      if (d.side === null && Date.now() / 1000 - at < 600) setTimeout(() => { delete optionReads[key]; if (id === market) show(); }, 15000); // the newest option candles can come a minute late
+      if (id === market) show();
+    });
+  }
+  return optionReads[key];
+}
+const optionTime = b => (closeOf(b) + 19800) % 86400 < (market === 'CRUDE' ? 36900 : 37800) ? 'Options need the first hour of trading to show a side.' : 'There is no option data for this moment.';
+// Why a break is not a trade: '' when it is one.
+function blocked(read) {
+  const side = read.kind === 'long' ? 1 : -1, way = side > 0 ? 'up' : 'down', b = bars[read.at], end = closeOf(b) * 1000;
+  if (!agreed(read)) return `only ${read.agree} of 4 strategies point ${way}. It needs ${NEED}.`;
+  if (read.against) return `the first 15 minutes already broke ${side > 0 ? 'down' : 'up'}.`;
+  const news = tf !== '1d' && upcoming(market, end).find(e => e.id !== 'EXPIRY' && e.time - end < 3600000);
+  if (news) return `${news.name} is too close. Price can jump either way.`;
+  const o = optionsAt(b);
+  if (o.off || o.side === side) return '';
+  if (o.wait) return 'the options are still being checked.';
+  return o.side === null ? optionTime(b) : o.side ? `options point ${side > 0 ? 'down' : 'up'}.` : 'options are mixed: calls and puts show no clear side.';
+}
+function showChecks(b, i, side) { // side: the way price broke out, 0 while it is inside
+  const found = votes(bars.slice(0, i + 1)).at(-1), o = optionsAt(b), names = { 1: 'Up', '-1': 'Down', 0: 'No side' };
+  const list = STRATEGIES.map((name, n) => [name, found ? found[n] : null]);
+  list.push(['Options (calls against puts)', o.off || o.wait || o.side === undefined ? null : o.side, o.off ? 'Not used' : o.wait ? 'Checking' : '']);
+  const same = found && side ? found.filter(v => v === side).length : 0, up = found ? found.filter(v => v > 0).length : 0, down = found ? found.filter(v => v < 0).length : 0;
+  $('checksTitle').textContent = side ? `${same} of 4 strategies agree` : `Strategies: ${up} up, ${down} down`;
+  $('checks').replaceChildren(...list.map(([name, v, text]) => {
+    const row = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
+    dt.textContent = name; dd.textContent = text || (v === null ? 'No data' : `${v > 0 ? '▲ ' : v < 0 ? '▼ ' : ''}${names[v]}`);
+    row.dataset.way = v > 0 ? 'up' : v < 0 ? 'down' : '';
+    row.append(dt, dd);
+    return row;
+  }));
+  showOptions(o, b);
+}
+const whole = x => Math.round(x).toLocaleString('en-IN'), signed = x => `${x > 0 ? '+' : ''}${whole(x)}`;
+function showOptions(o, b) {
+  const used = !o.off, ready = !!o.rows?.length;
+  $('optNote').textContent = o.off ? (market === 'BTC' ? 'Bitcoin has no option data here. Only the 4 strategies are used.' : tf === '1d' ? 'Options are read over one hour, so they are not used on 1 day candles.' : 'Options need your Upstox key.')
+    : o.wait ? 'Loading options...' : o.failed ? 'Option prices are not loading right now.' : '';
+  $('optTable').hidden = !ready; $('optSum').hidden = !ready;
+  if (!used || !ready) return;
+  const [callOi, callMove] = o.calls, [putOi, putMove] = o.puts, atm = o.rows[o.rows.length >> 1];
+  $('optSide').textContent = o.side === null ? 'No reading' : o.side > 0 ? 'Options point up' : o.side < 0 ? 'Options point down' : 'Options are mixed';
+  $('optSide').dataset.way = o.side > 0 ? 'up' : o.side < 0 ? 'down' : '';
+  $('optWhy').textContent = o.side === null ? optionTime(b)
+    : `In the hour before ${when(closeOf(b))}: open interest changed by ${signed(callOi)} in calls and ${signed(putOi)} in puts. Call prices ${callMove >= 0 ? 'rose' : 'fell'} by ${money(Math.abs(callMove))} in total and put prices ${putMove >= 0 ? 'rose' : 'fell'} by ${money(Math.abs(putMove))}.`;
+  const g = atm.CE, p = atm.PE;
+  $('optGreeks').textContent = g.theta && p.theta ? `Now, at strike ${whole(atm.strike)}: if price moves 1 point, the call moves about ${Math.abs(g.delta).toFixed(2)} and the put ${Math.abs(p.delta).toFixed(2)} (delta). If price stays still for a day, the call loses about ${money(-g.theta)} and the put ${money(-p.theta)} (theta). Expiry ${new Date(o.expiry).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}.` : '';
+  const top = Math.max(1, ...o.rows.flatMap(x => [x.CE.oi ?? 0, x.PE.oi ?? 0]));
+  $('optRows').replaceChildren(...o.rows.map(x => {
+    const tr = document.createElement('tr');
+    const cells = (q, isCall) => {
+      const oi = cell(q.oi === null || q.oi === undefined ? '-' : whole(q.oi)); oi.className = isCall ? 'oi callOi' : 'oi putOi'; oi.style.setProperty('--part', `${(q.oi ?? 0) / top * 100}%`);
+      const list = [cell(q.theta?.toFixed(1) ?? '-'), cell(q.delta?.toFixed(2) ?? '-'), cell(q.move === null || q.move === undefined ? '-' : `${q.move > 0 ? '+' : ''}${q.move.toFixed(1)}`, q.move), cell(q.added === null || q.added === undefined ? '-' : signed(q.added)), oi];
+      return isCall ? list : list.reverse();
+    };
+    const strike = document.createElement('th'); strike.scope = 'row'; strike.textContent = whole(x.strike);
+    tr.append(...cells(x.CE, true), strike, ...cells(x.PE, false));
+    if (x === atm) tr.className = 'atm';
+    return tr;
+  }));
+}
+function showMini(kind, text) { $('mini').dataset.kind = $('sign').dataset.kind = kind; $('mini').textContent = $('sign').textContent = text; }
+function planned(read, side) { // the trade a break would give, if the candle closes just outside
+  if (read.stops) return { entry: side > 0 ? read.top : read.bottom, sl: read.stops[side] };
+  const entry = side > 0 ? read.top : read.bottom, far = side > 0 ? read.bottom : read.top, sl = entry + (far - entry) * STOP[read.kind];
+  return { entry, sl };
+}
+function showSign(rows, note) { // rows: [name, level, 'up' | 'down' | '', small text]
+  $('signLevels').replaceChildren(...rows.map(([name, price, way, more]) => {
+    const row = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
+    row.dataset.way = way; dt.textContent = name; dd.textContent = money(price); row.append(dt, dd);
+    if (more) { const small = document.createElement('small'); small.textContent = more; row.append(small); }
+    return row;
+  }));
+  $('signNote').textContent = note;
+}
+
+function show() {
+  const last = bars.at(-1);
+  if (!last) { $('verdict').textContent = 'No prices'; $('say').textContent = 'Nothing came back for this market.'; return; }
+  if (!drawn) $('price').textContent = money(last.close);
+  const mins = Math.round((Date.now() / 1000 - priceTime) / 60);
+  $('dot').className = mins < 2 ? 'live' : '';
+  $('age').textContent = mins < 2 ? 'live' : `last price ${when(priceTime)} (${mins < 60 ? `${mins} min old, delayed` : 'market closed'})`;
+
+  const lastDone = finishedCount() - 1;
+  const i = picked === null ? lastDone : bars.findIndex(b => b.time === picked);
+  const call = i < 14 ? null : callAt(i), read = call && (call.open ?? call.hold), broke = !!call?.open, why = broke ? blocked(read) : '', trade = broke && !why;
+  const trades = (call?.trades ?? []).filter(t => t.result !== 'none').slice(-4).map(t => ({ ...t, why: blocked(t) })); // shortcut: the newest 4, more would cover the candles
+  shown = { read, i, trade, trades, block: why && `No trade: ${why}`, lines: i < 0 ? [] : linesAt(i), action: actionAt(i), outcome: broke ? judge(bars.slice(0, lastDone + 1), read.at, read, isIndex() && tf !== '1d') : null };
+
+  const colour = (read?.from ?? read?.kind) === 'zone' ? PURPLE : BLUE;
+  const levels = !read ? [] : why ? (byAction() ? [] : [[read.top, colour, 'Box top'], [read.bottom, colour, 'Box bottom']]) : !trade ? [[read.top, colour, 'Long above'], [read.bottom, colour, 'Short below']].filter(l => l[0] !== null)
+    : [[read.entry, BLUE, 'Entry'], [read.sl, ORANGE, 'Stop loss (SL)'], [targetOf(read), UP, 'Target (2x risk)']];
+  const key = JSON.stringify(levels);
+  if (key !== lineKey) {
+    lines.forEach(l => series.removePriceLine(l));
+    lines = levels.map(([price, color, title]) => series.createPriceLine({ price, color, title, lineWidth: 1, axisLabelVisible: true }));
+    $('levels').replaceChildren(...levels.map(([price, color, title]) => {
+      const row = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
+      row.style.borderColor = color; dt.textContent = title; dd.textContent = money(price);
+      row.append(dt, dd);
+      return row;
+    }));
+    lineKey = key;
+  }
+
+  listAction(i);
+  $('linesBox').hidden = !shown.lines.length;
+  $('lineList').replaceChildren(...shown.lines.map(l => {
+    const row = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd'), odds = document.createElement('small');
+    row.style.borderColor = l.side === 'support' ? UP : DOWN;
+    dt.textContent = lineName(l); dd.textContent = money(l.price);
+    odds.textContent = l.crossed ? 'Price has already gone through this line.' : `Hit ${l.hit}%. If hit: reverses ${l.turn}%, breaks ${100 - l.turn}%. Touched ${l.touches} times.`;
+    row.append(dt, dd, odds);
+    return row;
+  }));
+
+  const outside = !read || picked !== null || trade || why ? 0 : read.top !== null && last.close > read.top ? 1 : read.bottom !== null && last.close < read.bottom ? -1 : 0;
+  let verdict = read ? 'WAIT' : 'Not enough candles', say = '', now = '';
+  if (trade) {
+    const side = read.kind === 'long' ? 1 : -1, age = i - read.at;
+    verdict = side > 0 ? 'LONG' : 'SHORT';
+    say = `A candle closed ${side > 0 ? 'above' : 'below'} the ${read.from} ${since(age)}.`;
+    now = picked !== null ? `What happened: ${resultText(shown.outcome)}`
+      : (last.close - read.sl) * side <= 0 ? 'Price is at the stop loss now.' : (targetOf(read) - last.close) * side <= 0 ? 'Price is at the target now.'
+      : age > 0 ? 'This trade is already running. Too late to join: wait for the next break.' : 'The break just happened.';
+  } else if (why) {
+    say = `Price broke ${read.kind === 'long' ? 'above' : 'below'} the ${read.from} ${since(i - read.at)}, but ${why.replace(/^(Options|There|Price)/, w => w.toLowerCase())}`;
+    now = picked !== null ? `What happened without a trade: ${resultText(shown.outcome)}` : 'No trade on this one. Wait for the next break.';
+  } else if (read) {
+    say = read.top === null && read.bottom === null ? 'Price has gone past the last swing high and low. The next levels show when a new swing forms.' : `${byAction() ? 'There is no trade until a candle closes past the last swing high or low' : `The last finished candle closed inside the ${read.kind}. There is no trade until one closes outside it`}, ${NEED} of 4 strategies agree${market === 'BTC' || tf === '1d' ? '' : ' and options point the same way'}.`;
+    if (picked === null) {
+      const before = call.trades.at(-1);
+      now = outside ? `Price is ${outside > 0 ? 'above' : 'below'} the ${byAction() ? `last swing ${outside > 0 ? 'high' : 'low'}` : read.kind} now, but the candle has not closed yet.`
+        : before ? `Last break the strategies agreed with: ${before.kind.toUpperCase()} at ${money(before.entry)}, ${resultText(before)}` : '';
+    } else {
+      const next = callAt(lastDone).trades.find(t => t.at > i);
+      now = next ? `Next break the strategies agreed with: ${next.kind.toUpperCase()} ${next.at - i} candle${next.at - i === 1 ? '' : 's'} later, ${resultText(next)}` : 'No such break since then.';
+    }
+  }
+  const kind = trade ? read.kind : '';
+  $('call').dataset.kind = kind;
+  showMini(kind, verdict);
+  if (trade) showSign([['Entry', read.entry, ''], ['Stop loss (SL)', read.sl, 'down'], ['Target', targetOf(read), 'up']], now);
+  else if (why) { // follow() in rules.js looks for the next box or zone at most 10 candles after a break
+    const left = Math.max(1, 10 - (i - read.at));
+    showSign([], `${shown.block}${picked === null && !byAction() ? ` New levels in ${left} candle${left === 1 ? '' : 's'} or sooner.` : ''}`);
+  }
+  else showSign(!read ? [] : [1, -1].filter(side => planned(read, side).entry !== null).map(side => { const p = planned(read, side); return [side > 0 ? 'LONG above' : 'SHORT below', p.entry, side > 0 ? 'up' : 'down', p.sl === null ? '' : `SL ${money(p.sl)}, target about ${money(targetOf(p))}`]; }),
+    !read ? '' : read.top === null && read.bottom === null ? say : outside ? now : `Wait for a candle to close past a level, with ${NEED} of 4 strategies agreeing${market === 'BTC' || tf === '1d' ? '' : ' and options on the same side'}.`);
+  $('verdict').textContent = verdict;
+  $('say').textContent = say;
+  $('now').textContent = now;
+  const odds = !broke && read?.up !== undefined && read.at === i;
+  $('odds').hidden = !odds;
+  if (odds) {
+    $('upText').textContent = `Breaks up first ${read.up}%`; $('downText').textContent = `Breaks down first ${100 - read.up}%`;
+    $('split').firstChild.style.left = `${read.up}%`;
+  }
+  $('when').textContent = picked === null ? 'Right now' : `Looking back at ${when(picked)}`;
+  $('live').hidden = picked === null;
+  $('prev').disabled = i <= 14;
+  $('next').disabled = picked === null;
+  const agrees = worldMood === 'mixed' || !worldMood ? '' : (worldMood === 'help') === (kind === 'long') ? ' It points the same way as the chart.' : ' It points against the chart.';
+  $('newsLine').textContent = picked !== null || !worldMood ? '' : worldMood === 'mixed' ? 'World events: mixed.' : `World events: likely to ${worldMood} ${MARKETS[market]}.${trade ? agrees : ''}`;
+  if (read) showChecks(bars[broke ? read.at : i], broke ? read.at : i, broke ? (read.kind === 'long' ? 1 : -1) : 0);
+  showPaper();
+  overlay.redraw?.();
+}
+
+function pick(i) { // look at candle i, or go live when it is the newest finished one
+  const done = finishedCount();
+  if (i < 14) return;
+  picked = i >= done - 1 ? null : bars[i].time;
+  show();
+}
+const step = by => bars.length && !$('work').hidden && pick(shown.i + by);
+
+function fit(gently) { // show the candles around the current call at full height
+  const i = picked === null ? bars.length : shown.i, back = innerWidth < 600 ? 45 : 90;
+  series.priceScale().applyOptions({ autoScale: true }); // dragging the price axis turns this off
+  const view = { from: i - back, to: i + (picked === null ? 14 : 25) };
+  if (gently) slide(view); else { sliding++; chart.timeScale().setVisibleLogicalRange(view); }
+}
+let zoom = null; // the part of the chart in view when its tab was left; a hidden chart has no width to keep it
+function showTab() { // the address keeps the tab, so refresh and the back button work
+  const names = [...document.querySelectorAll('#tabs a[href^="#"]')].map(a => a.hash.slice(2)), tab = names.includes(location.hash.slice(2)) ? location.hash.slice(2) : 'chart';
+  const wasChart = !$('work').hidden;
+  if (wasChart && tab !== 'chart') { zoom = chart.timeScale().getVisibleLogicalRange(); setTool(''); }
+  document.querySelectorAll('[data-tab]').forEach(e => { e.hidden = e.dataset.tab !== tab; });
+  document.querySelectorAll('#tabs a[href^="#"]').forEach(a => a.hash.slice(2) === tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  onresize(); // the meters could not be drawn while hidden
+  if (tab === 'chart' && !wasChart) requestAnimationFrame(() => requestAnimationFrame(() => { // after the chart has its width back
+    if (zoom) chart.timeScale().setVisibleLogicalRange(zoom); else if (bars.length) fit();
+  }));
+}
+const toBars = data => data.bars.map(([time, open, high, low, close, volume]) => ({ time, open, high, low, close, volume }));
+function preload() { // fetch the other markets now, so they open at once
+  for (const m of Object.keys(MARKETS)) {
+    const key = m + tf;
+    if (!saved[key]) fetchBars(m, tf, 500).then(d => { saved[key] ??= d; }, () => {});
+  }
+}
+async function start() {
+  const id = ++run;
+  $('title').textContent = MARKETS[market];
+  setTool(''); showEvents(); showYear(); showPaper();
+  clearTimeout(timer);
+  bars = []; picked = shown = zoom = drawn = null; sliding++; lineKey = '';
+  lines.forEach(l => series.removePriceLine(l)); lines = [];
+  document.querySelectorAll('[data-market]').forEach(b => b.setAttribute('aria-pressed', b.dataset.market === market));
+  document.querySelectorAll('[data-tf]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tf === tf));
+  for (const e of ['price', 'age', 'say', 'now', 'ohlc', 'newsLine']) $(e).textContent = '';
+  $('verdict').textContent = 'Loading...'; $('levels').replaceChildren(); $('linesBox').hidden = true; $('odds').hidden = true; $('call').dataset.kind = ''; showMini('', 'Loading'); showSign([], '');
+  document.querySelectorAll('[data-rule]').forEach(b => b.setAttribute('aria-pressed', b.dataset.rule === rule));
+  const score = (byAction() ? ACTION_RECORD : RECORD)[market]?.[tf] ?? null;
+  $('record').textContent = score === null ? 'Past result: too few trades to judge.'
+    : `Past result here: ${score === 0 ? 'about even:' : score > 0 ? 'made about' : 'lost about'} ${Math.abs(score * 100).toFixed(0)} per 100 risked on each trade, after fees, without the options check.${score > 0 ? ' Too few trades to rule out luck.' : ''}`;
+
+  stream();
+  const key = market + tf;
+  const draw = data => {
+    bars = toBars(data); priceTime = data.priceTime; setSource(data);
+    series.setData(bars.map(at));
+    drawn = { ...bars.at(-1) };
+    $('price').textContent = money(drawn.close);
+    fit();
+  };
+  if (saved[key]) { draw(saved[key]); show(); } else series.setData([]);
+
+  let first = true, live = false;
+  const tick = async () => {
+    loadExtra();
+    try {
+      const data = await fetchBars(market, tf, first ? 500 : 5);
+      if (id !== run) return; // the market was changed while waiting
+      const fresh = toBars(data), looking = picked !== null;
+      stream();
+      priceTime = data.priceTime;
+      if (first || market !== 'BTC') saved[key] = data;
+      const moved = !first && (data.source !== source.source || data.rate !== source.rate);
+      setSource(data);
+      if (first && !(looking && bars.length)) { draw(data); preload(); }
+      else {
+        const from = bars.at(-1).time;
+        if (fresh[0]?.time > from || moved) { delete saved[key]; return start(); } // candles were missed, for example while the PC slept, or the price source or dollar rate changed
+        for (const b of fresh.slice(-3)) {
+          const n = bars.findLastIndex(x => x.time === b.time), last = bars.length - 1;
+          if (n < 0 && b.time < from) continue;
+          if (n < 0) addBar(b);
+          else if (n < last) { bars[n] = b; series.update(at(b), true); } // a candle that just closed can still get its final price
+          else {
+            const o = bars[n], streaming = market === 'BTC' && Date.now() - lastTrade < 3000; // the trades are newer than this download
+            bars[n] = streaming ? { ...b, high: Math.max(b.high, o.high), low: Math.min(b.low, o.low), close: o.close } : b;
+            wake();
+          }
+        }
+      }
+      first = false; live = data.live;
+      show(); showClock();
+    } catch (e) {
+      if (id !== run) return;
+      $('dot').className = '';
+      $('age').textContent = `not updating (${e.message})`;
+      if (!bars.length) {
+        $('verdict').textContent = 'No prices';
+        $('say').textContent = market === 'BTC' ? 'Check your internet.' : e.message.startsWith('unknown') ? 'The "Live chart" window is an older copy. Close it and open "Start live chart.bat" again.' : 'Open this page with "Start live chart.bat" and check your internet.';
+      }
+    }
+    if (id === run) timer = setTimeout(tick, market === 'BTC' ? 2000 : live ? 1000 : 10000);
+  };
+  tick();
+}
+
+// ---- market buttons ----
+for (const [id, name] of Object.entries(MARKETS)) {
+  const b = document.createElement('button');
+  b.dataset.market = id;
+  b.innerHTML = `<b>${name}</b><span class="p">...</span><svg viewBox="0 0 46 24" aria-hidden="true"><polyline/></svg>`;
+  b.onclick = () => { market = id; worldMood = ''; start(); loadNews(); };
+  $('watch').append(b);
+}
+const TFICON = { '5m': 'M10 5v10M8 8h4v4H8z', '15m': 'M6 5v10M4 8h4v4H4zM14 3v11M12 6h4v5h-4z', '1h': 'M10 3a7 7 0 1 0 .01 0M10 6v4l3 2', '1d': 'M10 7a3 3 0 1 0 .01 0M10 2v2M10 16v2M2 10h2M16 10h2' };
+for (const [id, name] of Object.entries(TFS)) {
+  const b = document.createElement('button');
+  b.dataset.tf = id; b.innerHTML = icon(TFICON[id]) + name;
+  b.onclick = () => { tf = id; start(); };
+  $('tfs').append(b);
+}
+async function loadWatch() {
+  await Promise.all(Object.keys(MARKETS).map(async id => {
+    const b = document.querySelector(`[data-market=${id}]`), text = b.querySelector('.p');
+    try {
+      const closes = (await fetchBars(id, '1d', 31)).bars.slice(-30).map(x => x[4]);
+      const change = (closes.at(-1) / closes.at(-2) - 1) * 100;
+      const price = document.createElement('strong');
+      price.textContent = money(closes.at(-1));
+      text.replaceChildren(price, Object.assign(document.createElement('em'), { textContent: ` ${change >= 0 ? '▲' : '▼'} ${Math.abs(change).toFixed(2)}%` }));
+      b.dataset.way = change >= 0 ? 'up' : 'down';
+      text.title = 'Change since the last daily close. The line is the last 30 days.';
+      const low = Math.min(...closes), high = Math.max(...closes);
+      b.querySelector('polyline').setAttribute('points', closes.map((p, i) => `${1 + i * 44 / (closes.length - 1)},${22 - (p - low) / (high - low || 1) * 20}`).join(' '));
+    } catch { text.textContent = 'no price'; }
+  }));
+}
+
+// ---- news ----
+function listItem(effect, words, item, text, extra) {
+  const li = document.createElement('li'), tag = document.createElement('span'), body = document.createElement('div');
+  tag.textContent = effect > 0 ? `▲ ${words[0]}` : effect < 0 ? `▼ ${words[1]}` : `● ${words[2]}`;
+  tag.className = effect > 0 ? 'good' : effect < 0 ? 'bad' : '';
+  const a = document.createElement('a'), small = document.createElement('div');
+  a.href = item.link; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = text;
+  small.className = 'muted small'; small.textContent = extra;
+  body.append(a, small); li.append(tag, body);
+  return li;
+}
+const ago = t => { const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60)); return m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
+let newsTimer;
+async function loadNews() {
+  const id = market, name = MARKETS[id];
+  clearTimeout(newsTimer);
+  $('newsTitle').textContent = `${name} news`;
+  $('worldTitle').textContent = `World events: will they help ${name}?`;
+  try {
+    const [own, world] = await Promise.all([getJson(`/api/news?market=${id}`), getJson('/api/news?market=WORLD')]);
+    if (id !== market) return;
+    const missing = d => d.failed.length ? ` Not loading: ${d.failed.join(', ')}.` : '';
+
+    const scored = own.items.map(i => [mood(i.title, id), i]);
+    const good = scored.filter(s => s[0] > 0).length, bad = scored.filter(s => s[0] < 0).length, sum = good + bad;
+    const lean = sum < 3 ? null : (good - bad) / sum;
+    $('newsVerdict').textContent = lean === null ? 'Too little news to say' : lean > .2 ? 'Positive' : lean < -.2 ? 'Negative' : 'Mixed';
+    $('newsCount').textContent = `${good} good, ${bad} bad, ${scored.length - sum} neutral headlines in 2 days.${missing(own)}`;
+    setMeter('newsMeter', lean);
+    $('newsList').replaceChildren(...scored.slice(0, 25).map(([m, i]) => listItem(m, ['Good', 'Bad', 'Neutral'], i, i.title, `${i.source}, ${ago(i.time)}`)));
+
+    const effects = worldEffects(world.items, id), total = effects.reduce((s, e) => s + e.effect, 0);
+    const helps = effects.filter(e => e.effect > 0).length, enough = effects.length >= 2;
+    worldMood = !enough ? '' : total >= 2 ? 'help' : total <= -2 ? 'hurt' : 'mixed';
+    $('worldVerdict').textContent = !enough ? 'Too little news to say' : worldMood === 'mixed' ? 'Mixed: no clear push' : `Likely to ${worldMood} ${name}`;
+    $('worldCount').textContent = `${helps} helping, ${effects.length - helps} hurting, from ${world.items.length} headlines in 2 days.${missing(world)}`;
+    setMeter('worldMeter', enough ? total / effects.length : null);
+    $('worldList').replaceChildren(...effects.map(e => listItem(e.effect, ['Helps', 'Hurts'], e.item, `${e.name}: ${e.why}`, `From "${e.item.title}" (${e.item.source}, ${ago(e.item.time)})${e.count > 1 ? ` and ${e.count - 1} more` : ''}`)));
+    if (bars.length) show();
+  } catch {
+    if (id !== market) return;
+    worldMood = '';
+    for (const k of ['news', 'world']) { $(k + 'Verdict').textContent = 'News is not loading'; $(k + 'Count').textContent = 'Open this page with "Start live chart.bat".'; $(k + 'List').replaceChildren(); setMeter(k + 'Meter', null); }
+  }
+  newsTimer = setTimeout(loadNews, 300000);
+}
+
+// Heikin Ashi: every candle is averaged with the one before it, so a trend shows as one colour.
+function averaged(all) {
+  let before = null;
+  return all.map(({ originalData: b }) => {
+    const close = (b.open + b.high + b.low + b.close) / 4, open = before ? (before.open + before.close) / 2 : (b.open + b.close) / 2;
+    return before = { open, close, high: Math.max(b.high, open, close), low: Math.min(b.low, open, close) };
+  });
+}
+// The candles, in the style picked in looks.js.
+const softCandles = {
+  data: null,
+  renderer() { return { draw: (target, toY) => target.useMediaCoordinateSpace(({ context: c }) => this.paint(c, toY)) }; },
+  update(data) { this.data = data; },
+  priceValueBuilder: b => [b.high, b.low, b.close],
+  isWhitespace: b => b.close === undefined,
+  defaultOptions: () => LightweightCharts.customSeriesDefaultOptions,
+  paint(c, toY) {
+    const { bars: all, barSpacing: gap, visibleRange: seen } = this.data, style = root.dataset.candles;
+    if (!seen) return;
+    const raw = all.slice(seen.from, seen.to), list = (style === 'smooth' ? averaged(all).slice(seen.from, seen.to) : raw.map(p => p.originalData)).map((b, n) => ({ x: raw[n].x, b }));
+    if (!list.length) return;
+    c.save();
+    if (['mountain', 'band', 'baseline'].includes(style)) this.paintLine(c, toY, list, style); else this.paintCandles(c, toY, list, style, gap);
+    c.restore();
+  },
+  paintCandles(c, toY, list, style, gap) {
+    const w = Math.max(1, Math.min(gap * (style === 'smooth' ? .86 : style === 'capsule' ? .66 : .72), 18)), wick = Math.min(style === 'bars' ? 2 : 1, w), small = w <= 3;
+    const usual = list.reduce((s, { b }) => s + Math.abs(b.close - b.open), 0) / list.length || 1;
+    const groups = [true, false].map(up => ({ up, body: new Path2D(), faint: new Path2D() })); // one path per colour, so many candles stay fast
+    const newest = this.data.bars.at(-1).x; // still forming: it starts flat, so it is drawn a little taller and never faded
+    for (const { x, b } of list) {
+      const up = b.close >= b.open, { body, faint } = groups[up ? 0 : 1], live = x === newest, real = toY(Math.min(b.open, b.close)) - toY(Math.max(b.open, b.close)), tall = Math.max(live ? 3 : 1.5, real), top = toY(Math.max(b.open, b.close)) - (live ? (tall - real) / 2 : 0), high = toY(b.high), low = toY(b.low);
+      if (style === 'bars') { // open on the left, close on the right
+        body.rect(x - wick / 2, high, wick, Math.max(1, low - high));
+        body.rect(x - w / 2, toY(b.open) - wick / 2, w / 2 - wick / 2, wick); body.rect(x + wick / 2, toY(b.close) - wick / 2, w / 2 - wick / 2, wick);
+      } else if (style === 'capsule' && !small) { // the pale pill is high to low, the solid one is open to close
+        faint.roundRect(x - w / 2, high, w, Math.max(3, low - high), w / 2);
+        body.roundRect(x - w / 2, top, w, Math.max(3, tall), w / 2);
+      } else if (style === 'strength') { // big moves are bright, small ones fade
+        c.globalAlpha = live ? 1 : Math.min(1, .4 + .35 * Math.abs(b.close - b.open) / usual); c.fillStyle = up ? CANDLE_UP : CANDLE_DOWN;
+        c.fillRect(x - w / 2, top, w, tall); c.fillRect(x - wick / 2, high, wick, Math.max(0, top - high)); c.fillRect(x - wick / 2, top + tall, wick, Math.max(0, low - top - tall));
+      } else {
+        body.rect(x - wick / 2, high, wick, Math.max(0, top - high)); body.rect(x - wick / 2, top + tall, wick, Math.max(0, low - top - tall));
+        body.rect(x - w / 2, top, w, tall);
+        const outline = style === 'neon' || style === 'hollow' && up, edge = style === 'neon' ? 1.6 : 1.2;
+        if (outline && !small && tall > 2 * edge) { body.rect(x - w / 2 + edge, top + edge, w - 2 * edge, tall - 2 * edge); if (style === 'neon') faint.rect(x - w / 2, top, w, tall); }
+      }
+    }
+    for (const { up, body, faint } of groups) {
+      c.fillStyle = up ? CANDLE_UP : CANDLE_DOWN;
+      c.globalAlpha = style === 'neon' ? .16 : .3; c.fill(faint);
+      c.globalAlpha = 1;
+      if (style === 'neon') { c.shadowColor = c.fillStyle; c.shadowBlur = 9 * devicePixelRatio; }
+      c.fill(body, 'evenodd'); c.shadowBlur = 0;
+    }
+  },
+  paintLine(c, toY, list, style) {
+    const h = c.canvas.height, right = list.at(-1).x, left = list[0].x, y = list.map(p => toY(p.b.close)), rising = list.at(-1).b.close >= list[0].b.close;
+    const line = new Path2D(); list.forEach((p, n) => line.lineTo(p.x, y[n]));
+    const under = to => { const p = new Path2D(line); p.lineTo(right, to); p.lineTo(left, to); p.closePath(); return p; };
+    c.lineWidth = 2; c.lineJoin = 'round';
+    if (style === 'band') { // the whole range of each candle, with the closing price inside it
+      const band = new Path2D(); list.forEach(p => band.lineTo(p.x, toY(p.b.high))); [...list].reverse().forEach(p => band.lineTo(p.x, toY(p.b.low)));
+      c.fillStyle = rising ? CANDLE_UP : CANDLE_DOWN; c.globalAlpha = .24; c.fill(band); c.globalAlpha = 1; c.strokeStyle = c.fillStyle; c.stroke(line);
+    } else if (style === 'mountain') {
+      const colour = rising ? CANDLE_UP : CANDLE_DOWN, top = Math.min(...y), foot = h / devicePixelRatio, fade = c.createLinearGradient(0, top, 0, foot);
+      fade.addColorStop(0, colour + '70'); fade.addColorStop(1, colour + '00');
+      c.fillStyle = fade; c.fill(under(foot)); c.strokeStyle = colour; c.stroke(line);
+    } else { // above or below the price at the left edge of the chart
+      for (const up of [true, false]) {
+        c.save(); c.beginPath(); c.rect(left, up ? 0 : y[0], right - left, up ? y[0] : h); c.clip();
+        c.fillStyle = c.strokeStyle = up ? CANDLE_UP : CANDLE_DOWN; c.globalAlpha = .2; c.fill(under(y[0])); c.globalAlpha = 1; c.stroke(line); c.restore();
+      }
+      c.strokeStyle = GREY; c.lineWidth = 1; c.setLineDash([3, 4]); c.beginPath(); c.moveTo(left, y[0]); c.lineTo(right, y[0]); c.stroke();
+    }
+  },
+};
+
+// ---- smooth movement ----
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+const at = b => ({ ...b, time: b.time + shift });
+let drawn = null, frame = 0, frameTime = 0; // drawn: the live candle as it is on screen, gliding towards bars.at(-1)
+function glide(now) {
+  frame = 0;
+  const to = bars.at(-1);
+  if (!drawn || drawn.time !== to?.time) return;
+  const k = still.matches ? 1 : 1 - Math.exp(-(now - frameTime) / 300);
+  let moving = false;
+  frameTime = now;
+  for (const part of ['open', 'high', 'low', 'close']) {
+    const gap = to[part] - drawn[part];
+    if (k === 1 || Math.abs(gap) < to.close * 2e-6) drawn[part] = to[part]; else { drawn[part] += gap * k; moving = true; }
+  }
+  series.update(at(drawn));
+  $('price').textContent = money(drawn.close);
+  if (moving) frame = requestAnimationFrame(glide);
+}
+function wake() {
+  const now = performance.now();
+  if (!frame) { frameTime = now; frame = requestAnimationFrame(glide); }
+  else if (now - frameTime > 700) { cancelAnimationFrame(frame); glide(now); } // the browser paused the animation, so move without it
+}
+function addBar(b) { // a new candle grows out of its open, and the chart slides over to make room
+  const time = chart.timeScale(), view = time.getVisibleLogicalRange(), follows = view && picked === null && view.to >= bars.length - 1;
+  series.update(at(bars.at(-1)));
+  bars.push(b);
+  drawn = { time: b.time, open: b.open, high: b.open, low: b.open, close: b.open };
+  series.update(at(drawn));
+  if (follows) slide({ from: view.from + 1, to: view.to + 1 });
+  wake();
+}
+let sliding = 0;
+function slide(to) { // move the view there gently
+  const time = chart.timeScale(), from = time.getVisibleLogicalRange(), id = ++sliding, begin = performance.now();
+  if (still.matches || !from || document.hidden) return time.setVisibleLogicalRange(to);
+  const step = now => {
+    if (id !== sliding) return; // the user took over, or another slide began
+    const k = Math.min(1, Math.max(0, (now - begin) / 450)), e = 1 - (1 - k) ** 3;
+    time.setVisibleLogicalRange({ from: from.from + (to.from - from.from) * e, to: from.to + (to.to - from.to) * e });
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+// Bitcoin trades one by one, so its candle moves all the time. The two-second download still runs and corrects it.
+let socket = null, socketTried = 0, lastTrade = 0;
+function stream() {
+  if (market === 'BTC' ? socket?.readyState <= 1 || Date.now() - socketTried < 20000 : !socket) return;
+  socket?.close(); socket = null;
+  if (market !== 'BTC') { socketTried = 0; return; }
+  socketTried = Date.now();
+  const mine = socket = new WebSocket('wss://data-stream.binance.vision/ws/btcusdt@aggTrade');
+  mine.onmessage = e => {
+    const last = bars.at(-1);
+    if (socket !== mine || market !== 'BTC' || !last) return;
+    const { p, T } = JSON.parse(e.data), price = +p, ahead = Math.floor((T / 1000 - last.time) / SECONDS[tf]);
+    if (ahead < 0 || ahead > 1) return; // candles were missed: the download starts the chart again
+    lastTrade = Date.now(); priceTime = T / 1000;
+    if (ahead) addBar({ time: last.time + SECONDS[tf], open: price, high: price, low: price, close: price });
+    else { bars[bars.length - 1] = { ...last, high: Math.max(last.high, price), low: Math.min(last.low, price), close: price }; wake(); }
+  };
+}
+
+if (!window.LightweightCharts) { $('verdict').textContent = 'No chart'; $('say').textContent = 'The chart could not load. Check your internet and refresh.'; }
+else {
+  chart = LightweightCharts.createChart($('chart'), {
+    autoSize: true, crosshair: { mode: 0 }, timeScale: { timeVisible: true, shiftVisibleRangeOnNewBar: false },
+    layout: { background: { color: 'transparent' }, fontFamily: 'Geist, system-ui, sans-serif', fontSize: 12 },
+  });
+  series = chart.addCustomSeries(softCandles, {
+    autoscaleInfoProvider: original => { // keep the marked lines in view
+      const newest = showTrades && shown?.trades.at(-1), inView = newest && tradeEnd(newest) > (chart.timeScale().getVisibleLogicalRange()?.from ?? Infinity);
+      const info = original(), marks = [...(inView ? [newest.sl, targetOf(newest)] : []), ...lines.map(l => l.options().price), ...(showLines && shown ? shown.lines.filter(l => l.distance <= 2).map(l => l.price) : [])];
+      if (info?.priceRange && marks.length) {
+        info.priceRange.minValue = Math.min(info.priceRange.minValue, ...marks);
+        info.priceRange.maxValue = Math.max(info.priceRange.maxValue, ...marks);
+      }
+      return info;
+    } });
+  series.attachPrimitive(overlay);
+  const colourChart = () => {
+    const line = { color: INK + '0d' }, borderColor = INK + '1f';
+    chart.applyOptions({ layout: { textColor: GREY }, grid: { vertLines: line, horzLines: line }, timeScale: { borderColor }, rightPriceScale: { borderColor } });
+    series.applyOptions({ color: INK, priceLineColor: INK });
+  };
+  colourChart();
+  document.addEventListener('look', e => { // a new look or layout was picked
+    readColours(); colourChart(); lineKey = '';
+    if (bars.length) show(); else showPaper();
+    showYear(); onresize();
+    if (!tool) $('hint').textContent = idle();
+    if (e.detail === 'layout' && bars.length && !$('work').hidden) requestAnimationFrame(() => requestAnimationFrame(() => fit()));
+  });
+  // The chart library drops the second of two quick clicks, so drawing listens for them itself.
+  let down = null, drawing = false;
+  for (const e of ['pointerdown', 'wheel']) $('chart').addEventListener(e, () => sliding++, { capture: true, passive: true });
+  $('chart').addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY }; drawing = !!tool; }, true);
+  $('chart').addEventListener('pointerup', e => {
+    if (!drawing || !tool || !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
+    const r = $('chart').getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    if (x > chart.timeScale().width() || y > r.height - chart.timeScale().height()) return;
+    draw({ point: { x, y }, logical: chart.timeScale().coordinateToLogical(x) ?? undefined });
+  }, true);
+  chart.subscribeClick(e => { if (!drawing && e.logical !== undefined && bars[Math.round(e.logical)]) pick(Math.round(e.logical)); });
+  chart.subscribeCrosshairMove(e => {
+    if (first) { hover = pointAt(e) ?? hover; overlay.redraw?.(); }
+    const b = bars[Math.round(e.logical ?? -1)];
+    $('ohlc').textContent = b ? `${when(b.time)}   Open ${money(b.open)}   High ${money(b.high)}   Low ${money(b.low)}   Close ${money(b.close)}` : '';
+  });
+  // the chart fills the page by itself, and the whole screen too where the browser allows it (iPhones do not)
+  const setBig = on => {
+    $('desk').classList.toggle('big', on);
+    $('full').textContent = on ? 'Exit full screen' : 'Full screen';
+    if (on) $('desk').requestFullscreen?.().catch(() => {});
+    else if (document.fullscreenElement) document.exitFullscreen();
+    onresize();
+  };
+  $('full').onclick = () => setBig(!$('desk').classList.contains('big'));
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) setBig(false); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('desk').classList.contains('big')) setBig(false); });
+  $('toggle').onclick = () => { showLines = !showLines; $('toggle').setAttribute('aria-pressed', showLines); show(); };
+  $('tradesToggle').onclick = () => { showTrades = !showTrades; $('tradesToggle').setAttribute('aria-pressed', showTrades); overlay.redraw?.(); };
+  $('actionToggle').onclick = () => { showAction = !showAction; $('actionToggle').setAttribute('aria-pressed', showAction); overlay.redraw?.(); };
+  $('daysToggle').onclick = () => { showDays = !showDays; $('daysToggle').setAttribute('aria-pressed', showDays); overlay.redraw?.(); };
+  for (const b of document.querySelectorAll('[data-rule]')) b.onclick = () => {
+    if (rule === b.dataset.rule) return;
+    rule = b.dataset.rule;
+    try { localStorage.setItem('rule', rule); } catch {}
+    start();
+  };
+  $('prev').onclick = () => step(-1); $('next').onclick = () => step(1); $('live').onclick = () => { picked = null; show(); fit(true); }; $('fit').onclick = () => bars.length && fit(true);
+  onkeydown = e => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight' && picked !== null) step(1); else if (e.key === 'Escape' && tool) setTool(''); else if (e.key === 'Escape' && picked !== null) $('live').click();
+  };
+  onresize = () => { for (const id in needles) redraw(id, needles[id]); };
+  onhashchange = showTab; showTab();
+  setUpPaper(); start(); loadWatch(); loadNews();
+  setInterval(showClock, 1000); setInterval(startCandle, 200);
+  setInterval(() => { loadWatch(); showEvents(); }, 60000);
+}
+</script>
+</body>
+</html>

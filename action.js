@@ -1,0 +1,197 @@
+// Price action, read from finished candles only: which way the market is stepping, where big orders probably were,
+// and which chart pattern is forming. Nobody can see who traded from a chart: these are the usual signs, not proof.
+// Walks forward one candle at a time, so nothing here knows a later candle.
+// side is the way each sign points: 1 up, -1 down. at is the candle where it became known.
+function priceAction(bars) {
+  const REACH = 3, out = { trend: 0, breaks: [], blocks: [], gaps: [], sweeps: [], pattern: null, setups: [], events: [] };
+  const turns = [], swing = { 1: null, '-1': null }; // newest turning point on each side that no candle has closed beyond
+  const note = (at, name, side, sl) => out.events.push({ at, name, side, sl }); // sl: where the idea is wrong
+  for (let i = 14; i < bars.length; i++) {
+    const b = bars[i], size = bars.slice(i - 13, i + 1).reduce((s, x) => s + x.high - x.low, 0) / 14, t = i - REACH;
+    if (!(size > 0)) continue;
+
+    // a turning point is higher (or lower) than the 3 candles on each side, so it is known 3 candles later
+    let fresh = false;
+    for (const s of [1, -1]) {
+      const reach = x => s > 0 ? x.high : -x.low, p = reach(bars[t]);
+      if (!bars.slice(t - REACH, t).every(x => reach(x) <= p) || !bars.slice(t + 1, i + 1).every(x => reach(x) < p)) continue;
+      const turn = { i: t, p: p * s, s }, before = turns.at(-1);
+      swing[s] = { ...turn }; fresh = true;
+      if (before?.s !== s) turns.push(turn); else if ((turn.p - before.p) * s > 0) turns[turns.length - 1] = turn;
+    }
+
+    if (i >= 20) watchSetups(out.setups, turns, bars, i, size);
+
+    // zones: gone when a candle closes through them, tested when price first comes back
+    for (const list of [out.blocks, out.gaps]) for (let n = list.length - 1; n >= 0; n--) {
+      const z = list[n], far = z.side > 0 ? z.bottom : z.top, near = z.side > 0 ? z.top : z.bottom;
+      if ((b.close - far) * z.side < 0) { list.splice(n, 1); continue; }
+      if (!z.tested && ((z.side > 0 ? b.low : b.high) - near) * z.side <= 0) { z.tested = i; note(i, list === out.blocks ? 'block' : 'gap', z.side, far - z.side * size * .1); }
+    }
+
+    for (const s of [1, -1]) {
+      const level = swing[s];
+      if (!level) continue;
+      if ((b.close - level.p) * s > 0) { // structure break: a close beyond the last turning point
+        const turn = out.trend === -s;
+        out.breaks.push({ at: i, from: level.i, price: level.p, side: s, turn }); out.trend = s; swing[s] = null;
+        note(i, turn ? 'turn' : 'break', s, (turns.findLast(t => t.s === -s)?.p ?? NaN) - s * size * .1);
+        // big-order zone: the last candle the other way before the strong move that broke the level
+        let m = level.i;
+        for (let j = level.i; j <= i; j++) if ((s > 0 ? bars[m].low - bars[j].low : bars[j].high - bars[m].high) >= 0) m = j;
+        if ((b.close - (s > 0 ? bars[m].low : bars[m].high)) * s < size * 2.5) continue;
+        for (let j = m; j >= Math.max(0, m - 3); j--) if ((bars[j].close - bars[j].open) * s < 0) {
+          if (!out.blocks.some(z => z.from === j && z.side === s)) out.blocks.push({ side: s, top: bars[j].high, bottom: bars[j].low, from: j, at: i });
+          break;
+        }
+      } else if (!level.swept && ((s > 0 ? b.high : b.low) - level.p) * s > size * .1) { // stop hunt: poked through, closed back
+        level.swept = true;
+        out.sweeps.push({ at: i, from: level.i, price: level.p, side: -s }); note(i, 'sweep', -s, (s > 0 ? b.high : b.low) + s * size * .1);
+      }
+    }
+
+    // price gap: a move so fast that the candles before and after it do not overlap
+    const a = bars[i - 2];
+    if (b.low - a.high > size * .3) out.gaps.push({ side: 1, top: b.low, bottom: a.high, from: i - 1, at: i });
+    if (a.low - b.high > size * .3) out.gaps.push({ side: -1, top: a.low, bottom: b.high, from: i - 1, at: i });
+
+    // patterns
+    let p = out.pattern;
+    if (p && !p.done) {
+      const dir = [1, -1].find(d => p.edge[d] && (b.close - edgeAt(p.edge[d], i)) * d > 0);
+      if (dir && (dir === p.side || p.either)) { p.done = i; p.dir = dir; note(i, `${p.name} broke`, dir, edgeAt(p.edge[-dir], i)); }
+      else if (dir || i - p.at > (p.from ? 15 : 40)) out.pattern = null; // a flag is short
+    } else if (p && i - p.done > 10) out.pattern = null;
+    p = out.pattern;
+    if (fresh && (!p || p.done || p.at < i)) {
+      const found = findPattern(turns, size);
+      if (found && !(p && p.points.at(-1).i === found.points.at(-1).i) && [1, -1].every(d => (b.close - edgeAt(found.edge[d], i)) * d <= 0)) {
+        out.pattern = { ...found, at: i };
+        if (found.side) note(i, `${found.name} forming`, found.side);
+      }
+    }
+    if (!out.pattern) { // a flag has no turning points yet, so it is looked for on every candle
+      const flag = findFlag(bars, i, size);
+      if (flag) { out.pattern = { ...flag, at: i }; note(i, `${flag.name} forming`, flag.side); }
+    }
+  }
+  const last = bars.slice(-14), size = last.reduce((s, x) => s + x.high - x.low, 0) / last.length;
+  out.turns = turns;
+  out.levels = { 1: swing[1], '-1': swing[-1], sl: s => (turns.findLast(t => t.s === -s)?.p ?? NaN) - s * size * .1 }; // what a close must pass for the next break
+  return out;
+}
+
+// Trades from price action, in the shape of follow() in rules.js: a candle closes beyond the last turning point, and the
+// stop loss goes behind the last turning point on the other side. Of all the signs this one lost least after fees, on
+// older and newer prices alike. Stop hunts, zones and gaps lost more, as their stops are so near that fees eat them.
+// hold: the levels to wait for. top or bottom is null when price has already closed beyond it and no new one has formed.
+// against: the first 15 minutes of the day had already broken the other way. On the Indian indexes those trades lost more
+// on 1, 3, 5 and 15 minute candles, on older and newer prices alike.
+function followAction(bars, sameDay) {
+  const checks = votes(bars), found = priceAction(bars), trades = [], n = bars.length - 1;
+  const seconds = Math.min(...bars.slice(-20).map((b, i, w) => i ? b.time - w[i - 1].time : Infinity));
+  for (const { at, name, side, sl } of found.events) {
+    if ((name !== 'break' && name !== 'turn') || !((bars[at].close - sl) * side > 0)) continue;
+    const trade = { from: side > 0 ? 'last swing high' : 'last swing low', kind: side > 0 ? 'long' : 'short', at, since: at, entry: bars[at].close, sl, agree: checks[at] ? checks[at].filter(v => v === side).length : 0 };
+    const end = judge(bars, at, trade, sameDay);
+    if (end.result !== 'none') trades.push({ ...trade, ...end, against: sameDay && openingRange(bars.slice(Math.max(0, at - 400), at + 1), seconds)?.side === -side });
+  }
+  const t = trades.at(-1), { levels } = found, stop = s => levels[s] && (bars[n].close - levels.sl(s)) * s > 0 ? levels.sl(s) : null;
+  if (t && agreed(t) && n - t.at < 10 && (t.result === 'open' || t.end > n)) return { trades, hold: null, open: t };
+  return { trades, open: null, hold: { kind: 'swing', at: n, top: levels[1]?.p ?? null, bottom: levels[-1]?.p ?? null, stops: { 1: stop(1), '-1': stop(-1) } } };
+}
+
+// An edge is a line through a point: { i, p, slope }. A close beyond it ends the pattern.
+const edgeAt = (e, i) => e.p + e.slope * (i - e.i);
+function findPattern(turns, size) {
+  const [e, d, c, b, a] = turns.slice(-5).reverse(); // e is the newest
+  if (!c) return null;
+  const s = e.s, flat = p => ({ i: e.i, p, slope: 0 }), near = (x, y, k) => Math.abs(x.p - y.p) <= size * k, tops = s > 0;
+  const up = x => x.p * s; // so tops and bottoms read the same
+  if (a && up(c) - Math.max(up(a), up(e)) > size * .7 && near(a, e, 1.2) && near(b, d, 1.2) && up(a) - Math.max(up(b), up(d)) > size)
+    return { name: tops ? 'Head and shoulders' : 'Inverted head and shoulders', side: -s, points: [a, b, c, d, e], edge: { [s]: flat(c.p), [-s]: flat((b.p + d.p) / 2) } };
+  const cup = findCup(turns, size, true) ?? findCup(turns, size, false);
+  if (cup) return cup;
+  if (a && near(a, c, .5) && near(c, e, .5) && near(a, e, .5) && e.i - a.i >= 16 && Math.min(up(a), up(c), up(e)) - Math.max(up(b), up(d)) >= size * 2)
+    return { name: tops ? 'Triple top' : 'Triple bottom', side: -s, points: [a, b, c, d, e], edge: { [s]: flat(s * Math.max(up(a), up(c), up(e))), [-s]: flat(s * Math.min(up(b), up(d))) } };
+  if (b && near(c, e, .5) && near(b, d, .5) && e.i - b.i >= 10 && Math.min(up(c), up(e)) - Math.max(up(b), up(d)) >= size * 2)
+    return { name: 'Rectangle', side: 0, either: true, points: [b, c, d, e], edge: { [s]: flat(s * Math.max(up(c), up(e))), [-s]: flat(s * Math.min(up(b), up(d))) } };
+  if (near(c, e, .5) && e.i - c.i >= 8 && Math.min(up(c), up(e)) - up(d) >= size * 2)
+    return { name: tops ? 'Double top' : 'Double bottom', side: -s, points: [c, d, e], edge: { [s]: flat(s * Math.max(up(c), up(e))), [-s]: flat(d.p) } };
+  if (!b) return null;
+  const [h1, h2, l1, l2] = tops ? [c, e, b, d] : [b, d, c, e], rise = h2.p - h1.p, lift = l2.p - l1.p, small = size * .5;
+  const line = (x, y) => ({ i: x.i, p: x.p, slope: (y.p - x.p) / (y.i - x.i) });
+  if (e.i - b.i >= 10 && h1.p - l1.p >= size * 1.5 && rise > small && lift < -small)
+    return { name: 'Widening triangle', side: 0, either: true, points: [b, c, d, e], edge: { 1: line(h1, h2), '-1': line(l1, l2) } };
+  if (e.i - b.i < 10 || h1.p - l1.p < size * 2.5 || lift - rise < size * .8) return null; // must get narrower
+  const before = turns.slice(-6, -4).map(t => t.p), fell = Math.max(...before) > Math.max(h1.p, h2.p) + size, rose = Math.min(...before) < Math.min(l1.p, l2.p) - size;
+  const [name, side] = Math.abs(rise) <= small ? ['Ascending triangle', 1] : Math.abs(lift) <= small ? ['Descending triangle', -1]
+    : rise < 0 && lift > 0 ? ['Symmetrical triangle', 0] : rise > 0 ? [fell ? 'Bearish wedge' : 'Rising wedge', -1] : [rose ? 'Bullish wedge' : 'Falling wedge', 1]; // the same wedge, resting inside a move or ending one
+  return { name, side, either: true, points: [b, c, d, e], edge: { 1: line(h1, h2), '-1': line(l1, l2) } };
+}
+
+// Rounded bottom: price returns slowly to an old top. With a small dip after it, it is a cup and handle. Tops are the same upside down.
+function findCup(turns, size, handle) {
+  const e = turns.at(-1), d = handle ? turns.at(-2) : e, s = d.s, up = x => x.p * s; // e: the handle's end, d: the right rim
+  const from = turns.findLastIndex(t => t.s === s && d.i - t.i >= 20 && Math.abs(t.p - d.p) <= size), rim = turns[from];
+  if (!rim || d.i - rim.i > 150) return null;
+  const between = turns.slice(from + 1, handle ? -2 : -1), low = between.reduce((m, t) => up(t) < up(m) ? t : m, between[0]);
+  if (!low || between.some(t => up(t) > Math.max(up(rim), up(d)))) return null;
+  const depth = Math.min(up(rim), up(d)) - up(low), part = (low.i - rim.i) / (d.i - rim.i), dip = (up(d) - up(e)) / depth;
+  if (depth < size * 4 || part < .25 || part > .75) return null; // the bottom has to be near the middle
+  if (handle ? dip < .1 || dip > .5 || e.i - d.i > (d.i - rim.i) / 2 : between.length < 3 || d.i - rim.i < 30) return null;
+  const flat = p => ({ i: e.i, p, slope: 0 });
+  return { name: handle ? (s > 0 ? 'Cup and handle' : 'Inverted cup and handle') : s > 0 ? 'Rounded bottom' : 'Rounded top', side: s, points: handle ? [rim, low, d, e] : [rim, low, d], edge: { [s]: flat(s * Math.max(up(rim), up(d))), [-s]: flat(low.p + (d.p - low.p) / 2) } };
+}
+
+// Flag: a fast move, then a short, narrow rest that drifts sideways or a little back. When the rest gets narrower it is a pennant.
+function findFlag(bars, i, size) {
+  for (const s of [1, -1]) for (let n = 5; n <= 15 && i - n >= 12; n++) {
+    const m = i - n, tip = b => s > 0 ? b.high : -b.low, foot = b => s > 0 ? b.low : -b.high, pole = bars.slice(m - 10, m + 1), rest = bars.slice(m + 1, i + 1);
+    let base = m; for (let j = m - 10; j < m; j++) if (foot(bars[j]) < foot(bars[base])) base = j;
+    const height = tip(bars[m]) - foot(bars[base]), usual = usualBefore(bars, base) || size;
+    if (height < usual * 5 || pole.some(b => tip(b) > tip(bars[m]))) continue;
+    const middle = (n - 1) / 2, tilt = part => { const mean = rest.reduce((t, b) => t + b[part], 0) / n; return rest.reduce((t, b, j) => t + (j - middle) * (b[part] - mean), 0) / rest.reduce((t, b, j) => t + (j - middle) ** 2, 0); };
+    const slope = tilt('close'), pennant = tilt('high') < -size * .05 && tilt('low') > size * .05;
+    const line = (pickMax, part) => { const k = pennant ? tilt(part) : slope; return { i: m + 1, p: Math[pickMax](...rest.map((b, j) => b[part] - k * j)), slope: k }; }, edge = { 1: line('max', 'high'), '-1': line('min', 'low') };
+    if (edge[1].p - edge[-1].p > height * .4 || slope * s > size * .05 || tip(bars[m]) - Math.min(...rest.map(foot)) > height * .5) continue;
+    const point = (j, p) => ({ i: j, p });
+    return { name: `${s > 0 ? 'Bullish' : 'Bearish'} ${pennant ? 'pennant' : 'flag'}`, side: s, from: m + 1, points: [point(base, foot(bars[base]) * s), point(m, tip(bars[m]) * s), point(i, bars[i].close)], edge };
+  }
+  return null;
+}
+// Entry, stop loss and target the way pattern sheets draw them: in at the broken line, out behind the last turn on the other
+// side, target as far away as the pattern is high. null while it can still break either way.
+function patternPlan(p, i) {
+  const d = p.dir ?? p.side, at = p.done ?? i, prices = p.points.map(q => q.p);
+  if (!d) return null;
+  const entry = edgeAt(p.edge[d], at), sl = p.name.endsWith('shoulders') ? p.points.at(-1).p : edgeAt(p.edge[-d], at), tp = entry + d * (Math.max(...prices) - Math.min(...prices));
+  return (entry - sl) * d > 0 ? { side: d, entry, sl, tp } : null;
+}
+const REVERSAL = /shoulders|Double|Triple|Rounded|Rising wedge|Falling wedge/, CONTINUES = /flag|pennant|Ascending|Descending|Symmetrical|Bullish wedge|Bearish wedge|Cup|cup/;
+const patternKind = name => REVERSAL.test(name) ? 'Reversal' : CONTINUES.test(name) ? 'Continuation' : '';
+const usualBefore = (bars, i) => { const w = bars.slice(Math.max(0, i - 14), i); return w.length ? w.reduce((t, b) => t + b.high - b.low, 0) / w.length : 0; };
+
+// The signs that count now, each with the way it usually points: the steps, the pattern, a recent stop hunt, and a zone price is in.
+function actionSigns(a, i, close) {
+  const hunt = a.sweeps.at(-1), p = a.pattern, zone = a.blocks.findLast(z => z.bottom <= close && close <= z.top);
+  return [a.trend && { name: 'steps', side: a.trend }, p && (p.dir ?? p.side) && { name: 'pattern', side: p.dir ?? p.side },
+    hunt && i - hunt.at <= 10 && { name: 'hunt', side: hunt.side }, zone && { name: 'zone', side: zone.side }].filter(Boolean);
+}
+
+// Self-check: open live.html#test and look at the console.
+if (location.hash === '#test') {
+  const shape = (...list) => findPattern(list.map(([i, p], n) => ({ i, p, s: (n % 2 ? -1 : 1) * (list[0][1] > list[1][1] ? 1 : -1) })), 1)?.name;
+  const got = [shape([0, 110], [10, 105], [20, 110], [30, 105.8], [40, 110.2]), shape([0, 105], [10, 110], [20, 105.2], [30, 110.1]), shape([0, 104], [10, 106], [20, 102], [30, 108]),
+    shape([0, 110], [6, 106], [12, 108], [20, 103], [28, 107], [34, 104.5], [40, 110]), shape([0, 110], [6, 106], [12, 108], [20, 103], [28, 107], [34, 104.5], [40, 110], [46, 108])].join();
+  console.assert(got === 'Triple top,Rectangle,Widening triangle,Rounded bottom,Cup and handle', 'pattern shapes', got);
+  const top = patternPlan({ name: 'Double top', side: -1, points: [{ p: 110 }, { p: 100 }, { p: 110 }], edge: { 1: { i: 0, p: 110, slope: 0 }, '-1': { i: 0, p: 100, slope: 0 } } }, 5);
+  console.assert(top.entry === 100 && top.sl === 110 && top.tp === 90, 'pattern plan', top);
+  const bar = (m, close = m) => ({ time: 0, open: m, high: Math.max(m, close) + 1, low: Math.min(m, close) - 1, close }), wave = i => 100 + i * .2 + 6 * Math.sin(i * Math.PI / 10);
+  const bars = [...Array(116)].map((_, i) => bar(wave(i))), before = followAction(bars, false);
+  const edges = findLines(bars).lines.filter(l => l.shape === 'channel');
+  console.assert(edges.length === 2 && edges.every(l => l.hits.length > 1 && l.hits.every(n => Math.abs((l.side === 'support' ? bars[n].low : bars[n].high) - l.price - l.slope * (n - 115)) < .6)), 'candles touch both channel lines', edges);
+  const { top: high, bottom, stops } = before.hold ?? {}, after = close => followAction([...bars, bar(wave(116), close)], false).trades.findLast(t => t.at === 116);
+  console.assert(after(high + 1)?.kind === 'long' && Math.abs(after(high + 1).sl - stops[1]) < .1 && !after(high - .1), 'long only past the last swing high', high, stops);
+  console.assert(after(bottom - 1)?.kind === 'short' && after(bottom - 1).sl > bottom, 'short below the last swing low', bottom, stops);
+}

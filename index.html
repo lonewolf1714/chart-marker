@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chart Marker</title>
+<script src="looks.js"></script>
+<link rel="stylesheet" href="style.css">
+<style>
+  #work { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; margin: 18px 0 14px; align-items: start; }
+  #right { display: grid; gap: 14px; }
+  #work > .card { min-height: 380px; display: flex; flex-direction: column; justify-content: space-between; }
+  @media (max-width: 1150px) { #work { grid-template-columns: minmax(0, 1fr); } #work > .card { min-height: 0; } #right { order: -1; } #drop { order: -1; } }
+  #drop.over { outline: 3px dashed var(--up); outline-offset: -10px; }
+  #drop strong { display: block; font-size: 1.5rem; font-weight: 600; line-height: 1.15; margin-bottom: 10px; }
+  #drop .row { margin-top: 18px; }
+  #file { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  canvas { display: block; max-width: 100%; border-radius: 12px; cursor: crosshair; touch-action: none; margin: 0 auto 12px; }
+  #msg { font-weight: 600; font-size: 1.1rem; min-height: 1.5em; }
+  details { margin-top: 10px; } summary { cursor: pointer; }
+  details p { margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="app">
+<header class="top"><p><span id="day"></span><i></i><span id="date"></span></p><p id="thisYear"></p></header>
+<aside>
+  <p class="label">Menu</p>
+  <nav id="tabs" class="menu" aria-label="Pages">
+    <a href="live.html#/chart"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3v14M15 3v14M3 6h4v7H3zM13 8h4v6h-4z"/></svg>Chart</a>
+    <a href="live.html#/paper"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2h9l3 3v13H4zM7 8h6M7 11h6M7 14h3"/></svg>Paper trading</a>
+    <a href="live.html#/year"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v13H3zM3 8h14M7 2v4M13 2v4"/></svg>Year check</a>
+    <a href="live.html#/news"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v12H3zM6 8h4v4H6zM12 8h3M12 11h3"/></svg>News</a>
+    <a href="index.html" aria-current="page"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h4l1-2h4l1 2h4v10H3zM10 8a3 3 0 1 0 .01 0"/></svg>Screenshot</a>
+  </nav>
+  <div class="mark">Chart<br>Marker</div>
+</aside>
+
+<main>
+<h1>Screenshot</h1>
+<p class="muted">Get entry and SL marked on any red/green candle chart.</p>
+<div id="work">
+<section class="card" aria-label="Your chart">
+  <canvas id="cv" width="0" height="0" aria-label="Your chart with entry and stop loss marked"></canvas>
+  <p class="muted small">Wrong candles picked up? Drag a box around just the candles, ending at the latest one. Click once to reset.</p>
+</section>
+<div id="right">
+<section class="card" aria-label="The call"><p id="msg" role="status">Add a chart picture to see the call.</p></section>
+<div id="drop" class="hero">
+  <strong>Drop your chart right here</strong>
+  <p>Or press Ctrl+V. The picture stays on this device.</p>
+  <div class="row">
+    <label class="button main-button">Choose picture <input type="file" id="file" accept="image/*"></label>
+    <button type="button" id="paste">Paste picture</button>
+  </div>
+</div>
+</div>
+</div>
+<p class="muted small" style="margin-top:12px">Do not use this for real money: in tests, trading these breaks (target 2x the risk) lost money after fees on 5m, 15m and 1h charts.</p>
+<details class="muted small">
+  <summary>How it works</summary>
+  <p><b>The rule:</b> find the latest sideways range (the blue box). There is no trade while price is inside it. When a candle closes above it, it is a LONG, below it a SHORT. SL is the other side of the box.</p>
+  <p><b>Purple zone:</b> used when there is no sideways range yet. In 8 of 10 past cases price stayed inside it for the next 10 candles. A close outside it counts as a break too.</p>
+  <p><b>From a picture:</b> the closing price is read from the colour and body of each candle, so check it against your chart.</p>
+</details>
+</main>
+</div>
+
+<script src="rules.js"></script>
+<script>
+{ const now = new Date(), put = (id, how) => { document.getElementById(id).textContent = now.toLocaleDateString('en-IN', how); }; // the page header
+  put('day', { weekday: 'short' }); put('date', { day: 'numeric', month: 'long' }); put('thisYear', { year: 'numeric' }); }
+// Finds candles by colour. Returns [{x, top, bottom, open, close}] left to right, in pixels.
+function findCandles({ data, width }, area) {
+  const colourAt = (x, y) => {
+    const i = (y * width + x) * 4, r = data[i], g = data[i + 1], b = data[i + 2];
+    if (r > 120 && r - g > 70 && r - b > 50 && g - b < 60) return 1; // g - b keeps orange lines out
+    if (g > 110 && g - r > 50 && g >= b) return 2;
+    return 0;
+  };
+  // Longest vertical run per column. Each colour is tracked apart and 2px gaps are allowed,
+  // so crosshairs and dotted price lines do not cut a candle.
+  const column = x => {
+    let best = null;
+    const open = {};
+    for (let y = area.y0; y < area.y1; y++) {
+      const c = colourAt(x, y);
+      if (!c) continue;
+      if (open[c] && y - open[c].bottom <= 3) open[c].bottom = y;
+      else open[c] = { c, top: y, bottom: y };
+      const cur = open[c];
+      if (!best || cur.bottom - cur.top > best.bottom - best.top) best = cur;
+    }
+    return best && best.bottom - best.top >= 2 ? best : null; // drops 1px dotted price lines
+  };
+  const runs = [];
+  let run = null;
+  for (let x = area.x0; x < area.x1; x++) {
+    const col = column(x);
+    if (!col) { run = null; continue; }
+    if (run && run.c === col.c) {
+      run.x1 = x;
+      if (col.top <= run.bottom && col.bottom >= run.top) {
+        run.top = Math.min(run.top, col.top);
+        run.bottom = Math.max(run.bottom, col.bottom);
+      } else if (col.bottom - col.top > run.bottom - run.top) { // stray text beside a candle: keep the taller
+        run.top = col.top;
+        run.bottom = col.bottom;
+      }
+    } else runs.push(run = { c: col.c, x0: x, x1: x, top: col.top, bottom: col.bottom, body: col }); // the wick is in the middle, so the first column is the body
+  }
+  const widths = runs.map(r => r.x1 - r.x0 + 1).sort((a, b) => a - b);
+  const typical = widths[widths.length >> 1];
+  // shortcut: same-colour candles that touch are dropped as too wide, split them if zoomed-out charts matter
+  const found = runs.filter(r => r.x1 - r.x0 + 1 <= typical * 2)
+    .map(r => ({ x: (r.x0 + r.x1) / 2, top: r.top, bottom: r.bottom, close: r.c === 2 ? r.body.top : r.body.bottom, open: r.c === 2 ? r.body.bottom : r.body.top }));
+  // Keep the longest evenly spaced block: header text beside the chart sits after a wide gap.
+  const gaps = found.slice(1).map((c, i) => c.x - found[i].x);
+  const pitch = [...gaps].sort((a, b) => a - b)[gaps.length >> 1];
+  const blocks = [[]];
+  found.forEach((c, i) => { if (i && gaps[i - 1] > pitch * 5) blocks.push([]); blocks.at(-1).push(c); });
+  return blocks.reduce((a, b) => b.length > a.length ? b : a);
+}
+
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d', { willReadFrequently: true });
+let img = null, area = null, padTop = 0; // padTop: blank rows added above the picture
+const labelSize = () => Math.max(12, cv.width / 45);
+
+// lines: [y, colour, text]. The upper label sits above its line, the lower one below.
+function drawLines(x0, lines) {
+  const size = labelSize(), highest = Math.min(...lines.map(l => l[0]));
+  ctx.font = `600 ${size}px system-ui, sans-serif`;
+  ctx.lineWidth = Math.max(1.5, cv.width / 500);
+  for (const [y, colour, text] of lines) {
+    ctx.strokeStyle = ctx.fillStyle = colour;
+    ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(cv.width, y); ctx.stroke();
+    const w = ctx.measureText(text).width + 12, left = Math.max(0, x0 - w);
+    const ty = y === highest ? y - size - 8 : y;
+    ctx.fillRect(left, ty, w, size + 8);
+    ctx.fillStyle = '#0d1117';
+    ctx.fillText(text, left + 6, ty + size + 1);
+  }
+}
+
+function render() {
+  if (!img) return;
+  cv.height = img.height; padTop = 0;
+  ctx.drawImage(img, 0, 0);
+  const candles = findCandles(ctx.getImageData(0, 0, cv.width, cv.height), area);
+  if (candles.length < 15) {
+    $('msg').textContent = `Only found ${candles.length} candles. Use a clear red/green chart with at least 15.`;
+    return;
+  }
+  const cutOff = candles.at(-1).x > cv.width - 4
+    ? ' Warning: the chart is cut off at the right edge, so these may not be the latest candles.' : '';
+  // the same rule as the live page; prices are pixels, turned over so that up is more
+  const call = follow(candles.map(c => ({ open: -c.open, high: -c.top, low: -c.bottom, close: -c.close })), false), read = call.open ?? call.hold;
+  const last = candles.at(-1).x, pitch = (last - candles.at(-11).x) / 10, zone = (read.from ?? read.kind) === 'zone', from = call.open ? read.since : read.at;
+  const x0 = candles[Math.max(0, zone ? from : from - read.count + 1)].x - 4, x1 = call.open ? candles[read.at].x : Math.min(cv.width, last + pitch * 5);
+  const target = call.open ? read.entry + 2 * (read.entry - read.sl) : null, colour = zone ? '#bc8cff' : '#58a6ff';
+  // make the picture taller when a line runs past its edge
+  const room = labelSize() + 12, ys = [read.top, read.bottom, ...(call.open ? [target] : [])].map(p => -p);
+  padTop = Math.max(0, Math.ceil(room - Math.min(...ys)));
+  cv.height = img.height + padTop + Math.max(0, Math.ceil(Math.max(...ys) + room - img.height));
+  ctx.drawImage(img, 0, padTop);
+  const y = p => padTop - p;
+  ctx.fillStyle = colour + '2e';
+  ctx.fillRect(x0, y(read.top), x1 - x0, y(read.bottom) - y(read.top));
+  if (!call.open) {
+    drawLines(x0, [[y(read.top), colour, 'LONG above'], [y(read.bottom), colour, 'SHORT below']]);
+    $('msg').textContent = `WAIT: price is inside the ${read.kind}. No trade until a candle closes above or below it.` + cutOff;
+    return;
+  }
+  const long = read.kind === 'long', age = candles.length - 1 - read.at;
+  drawLines(x0, [[y(read.entry), '#58a6ff', 'Entry'], [y(read.sl), '#ffa657', 'SL'], [y(target), '#35d062', 'Target']]);
+  $('msg').textContent = `${long ? 'LONG' : 'SHORT'}: a candle closed ${long ? 'above' : 'below'} the ${read.from} ${age === 0 ? 'just now' : `${age} candle${age === 1 ? '' : 's'} ago`}.` + (age > 1 ? ' It is late to enter: wait for the next break.' : '') + cutOff;
+}
+
+async function load(file) {
+  if (!file) return;
+  try { img = await createImageBitmap(file); }
+  catch { $('msg').textContent = 'Could not open that file as a picture.'; return; }
+  cv.width = img.width; cv.height = img.height;
+  area = { x0: 0, y0: 0, x1: img.width, y1: img.height };
+  render();
+}
+
+$('file').onchange = e => load(e.target.files[0]);
+const loadPasted = file => file ? load(file) : ($('msg').textContent = 'No picture copied yet. Take a screenshot (Win+Shift+S), then paste.');
+document.onpaste = e => loadPasted([...e.clipboardData.files].find(f => f.type.startsWith('image/')));
+document.ondragover = e => { e.preventDefault(); $('drop').classList.add('over'); };
+document.ondragleave = e => { if (!e.relatedTarget) $('drop').classList.remove('over'); };
+document.ondrop = e => { e.preventDefault(); $('drop').classList.remove('over'); load(e.dataTransfer.files[0]); };
+$('paste').onclick = async () => {
+  try {
+    for (const item of await navigator.clipboard.read()) {
+      const type = item.types.find(t => t.startsWith('image/'));
+      if (type) return loadPasted(await item.getType(type));
+    }
+    loadPasted();
+  } catch { $('msg').textContent = 'The browser blocked the button. Press Ctrl+V instead.'; }
+};
+
+const point = e => {
+  const b = cv.getBoundingClientRect();
+  const clamp = (v, max) => Math.round(Math.min(max, Math.max(0, v)));
+  return { x: clamp((e.clientX - b.left) * cv.width / b.width, cv.width), y: clamp((e.clientY - b.top) * cv.height / b.height - padTop, img.height) };
+};
+let start = null;
+cv.onpointerdown = e => { if (!img) return; start = point(e); cv.setPointerCapture(e.pointerId); };
+cv.onpointerup = e => {
+  if (!start) return;
+  const p = point(e), s = start;
+  start = null;
+  const dragged = Math.abs(p.x - s.x) > 20 && Math.abs(p.y - s.y) > 20;
+  area = dragged
+    ? { x0: Math.min(s.x, p.x), y0: Math.min(s.y, p.y), x1: Math.max(s.x, p.x), y1: Math.max(s.y, p.y) }
+    : { x0: 0, y0: 0, x1: cv.width, y1: img.height };
+  render();
+};
+
+// Self-check: open index.html#test and look at the console.
+if (location.hash === '#test') {
+  const c = new OffscreenCanvas(300, 200), t = c.getContext('2d');
+  t.fillRect(0, 0, 300, 200);
+  for (let i = 0; i < 20; i++) { // 10 rising candles, then 10 sideways from y=40 to y=60
+    t.fillStyle = i % 2 ? '#f23645' : '#2fb573';
+    t.fillRect(10 + i * 10, i < 10 ? 170 - i * 12 : 40, 5, 20);
+  }
+  t.fillStyle = '#f23645';
+  for (let x = 0; x < 300; x += 2) t.fillRect(x, 50, 1, 1); // dotted price line across the candles
+  t.fillRect(290, 5, 2, 4); // stray header text right of the last candle
+  const found = findCandles(t.getImageData(0, 0, 300, 200), { x0: 0, y0: 0, x1: 300, y1: 200 });
+  const r = findRange(found);
+  console.assert(found.length === 20, 'candle count', found.length);
+  console.assert(found.at(-2).top === 40 && found.at(-2).bottom === 59, 'price line cut a candle', found.at(-2));
+  console.assert(r.top === 40 && r.count >= 10, 'range', r);
+  const flat = [...Array(20)].map((_, i) => ({ open: 10, high: 12, low: 8, close: i % 2 ? 11 : 9 })), bar = (o, c) => ({ open: o, close: c, high: Math.max(o, c), low: Math.min(o, c) });
+  console.assert(follow(flat, false).hold.kind === 'box' && !follow(flat, false).trades.length, 'no trade inside the box');
+  console.assert(!follow([...flat, { open: 10, high: 14, low: 9, close: 11 }], false).open, 'a wick alone is not a break');
+  const up = follow([...flat, bar(10, 13)], false).open, down = follow([...flat, bar(10, 7)], false).open;
+  console.assert(up.kind === 'long' && up.entry === 13 && up.sl === 8 && down.kind === 'short' && down.sl === 12, 'breaks', up, down);
+  const ends = b => follow([...flat, bar(10, 13), ...b], false).trades[0].result;
+  console.assert(ends([bar(13, 24)]) === 'target' && ends([bar(13, 7)]) === 'sl' && ends([bar(13, 15)]) === 'open', 'ends');
+  const at = y => chanceUp(r, { top: y, bottom: y });
+  console.assert(at(r.top) === 0.85 && at(r.bottom) === 0.15 && Math.abs(at((r.top + r.bottom) / 2) - 0.5) < 0.05, 'odds');
+  console.assert(findRange(found.slice(0, 10)) === null, 'too few candles');
+  const z = likelyZone(found);
+  console.assert(Math.abs(z.top + z.bottom - 99) < 1e-6 && Math.abs(z.bottom - z.top - 2 * 4.13 * 19) < 1e-6, 'zone', z);
+  console.log('self-check done');
+}
+</script>
+</body>
+</html>

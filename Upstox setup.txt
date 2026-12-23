@@ -1,0 +1,12 @@
+Live prices for Nifty, Bank Nifty, Sensex and MCX crude oil (free, read-only)
+
+1. Log in to Upstox yourself and open the Developer Apps page.
+   You need an Upstox account.
+2. Open the "Analytics" tab, click "Generate Token", then Confirm.
+3. Click the copy icon next to the token.
+4. Open "upstox-key.txt" in this folder, paste the token, save and close.
+5. Refresh the Live chart page. The line under the chart says "Live prices from Upstox".
+
+Keep the token private: do not send it to anyone or paste it in a chat.
+It can read prices and your account details but cannot place orders. It lasts one year.
+To stop using it, empty upstox-key.txt, and press Revoke on the Upstox page.

@@ -1,0 +1,270 @@
+//@version=1
+// Chart Marker: the same price action and trade rules as live.html. For Dhan TradingCharts: Indicators > My Scripts > Open ChartScript Editor.
+// Trade: a finished candle closes past the last swing high (long) or swing low (short) and enough strategies agree.
+// Entry is the next candle's open, the stop loss goes behind the last swing on the other side, the target is 2x the risk.
+// Not here, as the script cannot read them: the options check and the news check. Learning only, not advice.
+indicator("Chart Marker: price action and trades", shorttitle = "Chart Marker", overlay = true, max_boxes_count = 500, max_labels_count = 500, max_lines_count = 500)
+
+int need = input.int(3, "Strategies that must agree (of 4)", minval = 0, maxval = 4)
+float feeInput = input.float(0.06, "Fees in % of price", minval = 0.0, step = 0.01, tooltip = "Buying and selling together. 0.06 suits an index or a future. For an option set your own, it is much more.")
+bool dayEndInput = input.bool(true, "Close index trades at the end of the day")
+int keep = input.int(4, "Trades to draw", minval = 1, maxval = 50)
+bool showBreaks = input.bool(true, "Breaks and turns")
+bool showHunts = input.bool(true, "Stop hunts")
+bool showZones = input.bool(true, "Big order zones")
+bool showGaps = input.bool(true, "Price gaps")
+bool showTable = input.bool(true, "Table")
+color UP = input.color(#7fd6a8, "Up")
+color DOWN = input.color(#f28b82, "Down")
+
+bool dayEnd = dayEndInput and syminfo.type == "IDX" and timeframe.isintraday
+float fee = feeInput / 100
+
+type Swing
+    float p
+    int i
+    bool swept = false
+
+type Zone
+    int side
+    float top
+    float bottom
+    int start
+    box area
+
+type Trade
+    int side
+    int at
+    float entry
+    float sl
+    float target
+    box win
+    box loss
+    label tag
+
+// The four strategies: 1 points up, -1 down, 0 no side
+var float e12 = close
+var float e20 = close
+var float e26 = close
+var float e50 = close
+var float e200 = close
+var float macdLine = 0.0
+var float gain = 0.0
+var float fall = 0.0
+e12 := e12 + (close - e12) * 2.0 / 13.0
+e20 := e20 + (close - e20) * 2.0 / 21.0
+e26 := e26 + (close - e26) * 2.0 / 27.0
+e50 := e50 + (close - e50) * 2.0 / 51.0
+e200 := e200 + (close - e200) * 2.0 / 201.0
+float macd = e12 - e26
+macdLine := macdLine + (macd - macdLine) / 5.0
+float change = close - nz(close[1], close)
+gain := gain + (math.max(change, 0.0) - gain) / 14.0
+fall := fall + (math.max(-change, 0.0) - fall) / 14.0
+float moves = gain + fall
+float rsi = moves > 0 ? 100.0 * gain / moves : 0.0
+bool ready = bar_index >= 60
+bool longReady = bar_index >= 200
+var int upVotes = 0
+var int downVotes = 0
+upVotes := 0
+downVotes := 0
+if ready
+    upVotes := (e20 > e50 ? 1 : 0) + (longReady and close > e200 ? 1 : 0) + (macd > macdLine ? 1 : 0) + (rsi > 55 ? 1 : 0)
+    downVotes := (e20 < e50 ? 1 : 0) + (longReady and close < e200 ? 1 : 0) + (macd < macdLine ? 1 : 0) + (rsi < 45 ? 1 : 0)
+
+var array<Swing> swings = array.new<Swing>(2, na) // the newest swing high (0) and low (1) that no candle has closed past
+var array<float> turnPrice = array.new<float>(2, na) // the last turning point on each side, for the stop loss
+var int turnSide = 0
+var int trend = 0
+var array<Zone> blocks = array.new<Zone>()
+var array<Zone> gaps = array.new<Zone>()
+var array<Trade> running = array.new<Trade>()
+var array<Trade> drawn = array.new<Trade>()
+var int count = 0
+var int wins = 0
+var float total = 0.0
+
+float candle = ta.sma(high - low, 14)
+int dayNow = dayofmonth(time)
+bool newDay = dayNow != nz(dayNow[1], dayNow)
+
+if barstate.isconfirmed and bar_index >= 14 and candle > 0
+    // Trades that are running. A candle that touches both the stop loss and the target counts as a stop loss.
+    if array.size(running) > 0
+        for n = array.size(running) - 1 to 0
+            Trade t = array.get(running, n)
+            bool first = bar_index == t.at + 1
+            if first
+                t.entry := open
+                t.target := t.entry + 2.0 * (t.entry - t.sl)
+                box.set_top(t.win, math.max(t.entry, t.target))
+                box.set_bottom(t.win, math.min(t.entry, t.target))
+                box.set_top(t.loss, math.max(t.entry, t.sl))
+                box.set_bottom(t.loss, math.min(t.entry, t.sl))
+            float risk = (t.entry - t.sl) * t.side
+            float out = na
+            string how = ""
+            if first and ((dayEnd and newDay) or risk <= 0)
+                how := "none"
+            else if dayEnd and newDay
+                out := close[1]
+                how := "closed at day end"
+            else if t.side > 0 ? low <= t.sl : high >= t.sl
+                out := t.side > 0 ? math.min(open, t.sl) : math.max(open, t.sl)
+                how := "hit SL"
+            else if t.side > 0 ? high >= t.target : low <= t.target
+                out := t.target
+                how := "hit target"
+            string name = t.side > 0 ? "LONG" : "SHORT"
+            if how == ""
+                box.set_right(t.win, math.max(bar_index + 3, t.at + 13))
+                box.set_right(t.loss, math.max(bar_index + 3, t.at + 13))
+                label.set_text(t.tag, name + " " + str.tostring(t.entry, format.mintick) + "\nSL " + str.tostring(t.sl, format.mintick) + "\nTarget " + str.tostring(t.target, format.mintick))
+            else
+                array.remove(running, n)
+                if how == "none"
+                    box.delete(t.win)
+                    box.delete(t.loss)
+                    label.delete(t.tag)
+                else
+                    int last = how == "closed at day end" ? bar_index - 1 : bar_index
+                    box.set_right(t.win, math.max(last, t.at + 3))
+                    box.set_right(t.loss, math.max(last, t.at + 3))
+                    label.set_text(t.tag, name + ", " + how)
+                    float cost = fee * t.entry / risk
+                    if cost < 10
+                        count := count + 1
+                        wins := wins + (how == "hit target" ? 1 : 0)
+                        total := total + (out - t.entry) * t.side / risk - cost
+
+    // Turning points: higher (or lower) than the 3 candles on each side, so known 3 candles later
+    for k = 0 to 1
+        int s = k == 0 ? 1 : -1
+        bool isTop = k == 0 and high[3] >= math.max(high[4], high[5], high[6]) and high[3] > math.max(high, high[1], high[2])
+        bool isBottom = k == 1 and low[3] <= math.min(low[4], low[5], low[6]) and low[3] < math.min(low, low[1], low[2])
+        if isTop or isBottom
+            float p = k == 0 ? high[3] : low[3]
+            array.set(swings, k, Swing.new(p, bar_index - 3))
+            if turnSide != s or (p - array.get(turnPrice, k)) * s > 0
+                array.set(turnPrice, k, p)
+            turnSide := s
+
+    // Zones and gaps end when a candle closes through them
+    for k = 0 to 1
+        array<Zone> zones = k == 0 ? blocks : gaps
+        if array.size(zones) > 0
+            for n = array.size(zones) - 1 to 0
+                Zone z = array.get(zones, n)
+                if (z.side > 0 ? z.bottom - close : close - z.top) > 0
+                    box.delete(z.area)
+                    array.remove(zones, n)
+                else
+                    box.set_right(z.area, bar_index + 10)
+
+    for k = 0 to 1
+        int s = k == 0 ? 1 : -1
+        Swing level = array.get(swings, k)
+        if not na(level)
+            if (close - level.p) * s > 0
+                // Break: a close past the last swing
+                bool turned = trend == -s
+                trend := s
+                array.set(swings, k, na)
+                if showBreaks
+                    line.new(level.i, level.p, bar_index, level.p, color = s > 0 ? UP : DOWN, style = line.style_dotted)
+                    label.new(level.i, level.p, (turned ? "Turn " : "Break ") + (s > 0 ? "up" : "down"), color = color.new(color.black, 100), textcolor = s > 0 ? UP : DOWN, size = size.small, style = s > 0 ? label.style_label_down : label.style_label_up)
+                // Trade
+                float sl = array.get(turnPrice, 1 - k) - s * candle * 0.1
+                int agree = s > 0 ? upVotes : downVotes
+                if not na(sl) and (close - sl) * s > 0 and agree >= need
+                    float target = close + 2.0 * (close - sl)
+                    string name = s > 0 ? "LONG" : "SHORT"
+                    string text1 = name + " " + str.tostring(close, format.mintick) + "\nSL " + str.tostring(sl, format.mintick) + "\nTarget " + str.tostring(target, format.mintick)
+                    Trade t = Trade.new(s, bar_index, close, sl, target)
+                    t.win := box.new(bar_index, math.max(close, target), bar_index + 13, math.min(close, target), border_color = color.new(UP, 50), bgcolor = color.new(UP, 85))
+                    t.loss := box.new(bar_index, math.max(close, sl), bar_index + 13, math.min(close, sl), border_color = color.new(DOWN, 50), bgcolor = color.new(DOWN, 85))
+                    t.tag := label.new(bar_index, s > 0 ? low : high, text1, color = s > 0 ? UP : DOWN, textcolor = color.black, size = size.small, style = s > 0 ? label.style_label_up : label.style_label_down)
+                    array.push(running, t)
+                    array.push(drawn, t)
+                    if array.size(drawn) > keep
+                        Trade old = array.shift(drawn)
+                        box.delete(old.win)
+                        box.delete(old.loss)
+                        label.delete(old.tag)
+                        old.win := na
+                        old.loss := na
+                        old.tag := na
+                    alert(syminfo.ticker + " " + timeframe.period + ": " + str.replace_all(text1, "\n", ", "), alert.freq_once_per_bar_close)
+                // Big order zone: the last candle the other way before the strong move that broke the level
+                int far = math.min(bar_index - level.i, 900)
+                int best = far
+                for o = far to 0
+                    if (s > 0 ? low[best] - low[o] : high[o] - high[best]) >= 0
+                        best := o
+                float start = s > 0 ? low[best] : high[best]
+                if (close - start) * s >= candle * 2.5
+                    int found = -1
+                    for o = best to best + 3
+                        if found < 0 and (close[o] - open[o]) * s < 0
+                            found := o
+                    if found >= 0
+                        bool known = false
+                        for z in blocks
+                            if z.start == bar_index - found and z.side == s
+                                known := true
+                        if not known
+                            Zone z = Zone.new(s, high[found], low[found], bar_index - found)
+                            if showZones
+                                z.area := box.new(bar_index - found, high[found], bar_index + 10, low[found], border_color = color.new(s > 0 ? UP : DOWN, 60), bgcolor = color.new(s > 0 ? UP : DOWN, 88), text = s > 0 ? "Big buy zone" : "Big sell zone", text_size = size.tiny, text_color = s > 0 ? UP : DOWN, text_halign = text.align_right)
+                            array.push(blocks, z)
+            else if not level.swept and ((s > 0 ? high : low) - level.p) * s > candle * 0.1
+                // Stop hunt: poked past the swing, then closed back
+                level.swept := true
+                if showHunts
+                    label.new(bar_index, s > 0 ? high : low, "Stop hunt", color = color.new(color.black, 100), textcolor = color.orange, size = size.small, style = s > 0 ? label.style_label_down : label.style_label_up)
+
+    // Price gap: so fast that the candles before and after it do not overlap
+    if low - high[2] > candle * 0.3
+        Zone z = Zone.new(1, low, high[2], bar_index - 1)
+        if showGaps
+            z.area := box.new(bar_index - 1, low, bar_index + 10, high[2], border_color = color.new(UP, 60), border_style = line.style_dashed, bgcolor = color.new(UP, 94))
+        array.push(gaps, z)
+    if low[2] - high > candle * 0.3
+        Zone z = Zone.new(-1, low[2], high, bar_index - 1)
+        if showGaps
+            z.area := box.new(bar_index - 1, low[2], bar_index + 10, high, border_color = color.new(DOWN, 60), border_style = line.style_dashed, bgcolor = color.new(DOWN, 94))
+        array.push(gaps, z)
+    // Only the newest 6 of each are kept, so the chart stays readable
+    for k = 0 to 1
+        array<Zone> zones = k == 0 ? blocks : gaps
+        if array.size(zones) > 6
+            Zone z = array.shift(zones)
+            box.delete(z.area)
+
+Swing topSwing = array.get(swings, 0)
+Swing bottomSwing = array.get(swings, 1)
+var float longAbove = na
+var float shortBelow = na
+longAbove := na
+shortBelow := na
+if not na(topSwing)
+    longAbove := topSwing.p
+if not na(bottomSwing)
+    shortBelow := bottomSwing.p
+plot(longAbove, "Long above", color = color.new(UP, 30), style = plot.style_linebr)
+plot(shortBelow, "Short below", color = color.new(DOWN, 30), style = plot.style_linebr)
+
+var table board = table.new(position.top_right, 2, 6, bgcolor = color.new(#17191c, 10), border_width = 1)
+if showTable and barstate.islast
+    string now = "WAIT"
+    if array.size(running) > 0
+        Trade t = array.get(running, array.size(running) - 1)
+        int age = bar_index - t.at
+        now := (t.side > 0 ? "LONG" : "SHORT") + (age <= 1 ? ", new" : ", running for " + str.tostring(age) + " candles, too late to join")
+    float average = count > 0 ? 100.0 * total / count : 0.0
+    array<string> names = array.from("Now", "Long above", "Short below", "Strategies", "Past trades", "Average per 100 risked, after fees")
+    array<string> values = array.from(now, na(longAbove) ? "-" : str.tostring(longAbove, format.mintick), na(shortBelow) ? "-" : str.tostring(shortBelow, format.mintick), str.tostring(upVotes) + " up, " + str.tostring(downVotes) + " down", str.tostring(count) + ", hit target " + str.tostring(wins), str.tostring(average, "0"))
+    for n = 0 to 5
+        table.cell(board, 0, n, array.get(names, n), text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+        table.cell(board, 1, n, array.get(values, n), text_color = color.white, text_size = size.small, text_halign = text.align_right)
