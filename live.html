@@ -36,6 +36,11 @@
   #verdict { font-size: 3.2rem; font-weight: 600; line-height: 1; letter-spacing: -.04em; margin: 4px 0 8px; }
   #call[data-kind=long] #verdict { color: var(--up); } #call[data-kind=short] #verdict { color: var(--down); }
   #now { font-weight: 600; } #now:empty, #newsLine:empty { display: none; }
+  /* gauges beside the chart, only in the tiles layout */
+  :root:not([data-layout=tiles]) #dials, #desk.big #dials { display: none; } #dials { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; min-width: 0; }
+  #dials section { display: flex; flex-direction: column; justify-content: space-between; gap: 6px; min-width: 0; padding: 12px 14px; background: var(--panel); border-radius: var(--round); box-shadow: var(--lift); } #dials h2 { font-size: .88rem; font-weight: 500; } #dials p { font-size: .8rem; color: var(--muted); } #dials b { color: var(--ink); font-weight: 600; }
+  #dials svg { display: block; width: 100%; max-height: 84px; } #dials line, #dials path { fill: none; stroke: var(--line); } #dials .on { stroke: var(--ink); } #dials .up { stroke: var(--up); } #dials .down { stroke: var(--down); }
+  #dayBar { height: 34px; padding: 3px; border-radius: 17px; background: var(--soft); border: 1px solid var(--edge); } #dayBar i { display: block; height: 100%; min-width: 26px; border-radius: 14px; background: var(--ink); }
   #dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
   #dot.live { background: var(--up); animation: pulse 1.6s infinite; }
   @keyframes pulse { 50% { opacity: .3; } }
@@ -76,20 +81,23 @@
     [data-layout=left] #desk { grid-template-columns: 244px minmax(0, 1fr); } [data-layout=left] #panel { order: -1; }
     [data-layout=wide] #desk { grid-template-columns: minmax(0, 1fr); } [data-layout=wide] #panel { display: grid; grid-template-columns: 1fr 1.4fr 1fr; } [data-layout=wide] #tools { grid-template-columns: repeat(3, 1fr); } [data-layout=wide] #tfs { grid-template-columns: repeat(2, 1fr); }
     /* tools as a strip above the chart */
-    :is([data-layout=rail], [data-layout=trade], [data-layout=focus]) #desk { grid-template-columns: minmax(0, 1fr); align-content: start; } :is([data-layout=rail], [data-layout=trade], [data-layout=focus]) #panel { order: -1; flex-direction: row; } :is([data-layout=rail], [data-layout=trade], [data-layout=focus]) :is(#boxView, #progress, #panel .label, #tfs svg) { display: none; }
-    :is([data-layout=rail], [data-layout=trade], [data-layout=focus]) #panel > div { padding: 9px 12px; display: flex; align-items: center; gap: 12px; } :is([data-layout=rail], [data-layout=trade], [data-layout=focus]) #panel > div:last-of-type { flex: 1; }
-    :is([data-layout=rail], [data-layout=trade], [data-layout=focus]) #tfs { display: flex; gap: 6px; } :is([data-layout=rail], [data-layout=trade], [data-layout=focus]) #tfs button { height: auto; padding: 5px 11px; white-space: nowrap; } :is([data-layout=rail], [data-layout=trade], [data-layout=focus]) #closing { margin: 0; white-space: nowrap; min-width: 9.6em; }
-    :is([data-layout=rail], [data-layout=trade], [data-layout=focus]) #tools { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 3px; } :is([data-layout=rail], [data-layout=trade], [data-layout=focus]) #tools button { flex: none; }
-    :is([data-layout=rail], [data-layout=trade], [data-layout=focus]) #desk.big { grid-template-rows: auto minmax(0, 1fr); align-content: stretch; }
+    :is([data-layout=rail], [data-layout=trade], [data-layout=focus], [data-layout=tiles]) #desk { grid-template-columns: minmax(0, 1fr); align-content: start; } :is([data-layout=rail], [data-layout=trade], [data-layout=focus], [data-layout=tiles]) #panel { order: -1; flex-direction: row; } :is([data-layout=rail], [data-layout=trade], [data-layout=focus], [data-layout=tiles]) :is(#boxView, #progress, #panel .label, #tfs svg) { display: none; }
+    :is([data-layout=rail], [data-layout=trade], [data-layout=focus], [data-layout=tiles]) #panel > div { padding: 9px 12px; display: flex; align-items: center; gap: 12px; } :is([data-layout=rail], [data-layout=trade], [data-layout=focus], [data-layout=tiles]) #panel > div:last-of-type { flex: 1; }
+    :is([data-layout=rail], [data-layout=trade], [data-layout=focus], [data-layout=tiles]) #tfs { display: flex; gap: 6px; } :is([data-layout=rail], [data-layout=trade], [data-layout=focus], [data-layout=tiles]) #tfs button { height: auto; padding: 5px 11px; white-space: nowrap; } :is([data-layout=rail], [data-layout=trade], [data-layout=focus], [data-layout=tiles]) #closing { margin: 0; white-space: nowrap; min-width: 9.6em; }
+    :is([data-layout=rail], [data-layout=trade], [data-layout=focus], [data-layout=tiles]) #tools { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 3px; } :is([data-layout=rail], [data-layout=trade], [data-layout=focus], [data-layout=tiles]) #tools button { flex: none; }
+    :is([data-layout=rail], [data-layout=trade], [data-layout=focus], [data-layout=tiles]) #desk.big { grid-template-rows: auto minmax(0, 1fr); align-content: stretch; }
+    [data-layout=tiles] #chart { height: max(460px, calc(100vh - 346px)); }
+    [data-layout=tiles] #panel { grid-column: 1 / -1; } [data-layout=tiles] #call { margin-top: 12px; }
     [data-layout=focus] #chart { height: max(460px, calc(100vh - 262px)); }
     [data-layout=wide] #desk.big { grid-template-rows: minmax(0, 1fr) auto; } }
+  @media (min-width: 1200px) { [data-layout=tiles] #desk:not(.big) { grid-template-columns: minmax(0, 1fr) 236px; gap: 12px; } [data-layout=tiles] #dials { grid-template-columns: minmax(0, 1fr); } }
   @media (min-width: 1200px) { /* the decision sits beside the chart */
     :is([data-layout=rail], [data-layout=trade]) #work { display: grid; grid-template-columns: minmax(0, 1fr) 370px; grid-template-rows: auto 1fr; gap: 14px; align-items: start; } :is([data-layout=rail], [data-layout=trade]) #call { grid-column: 2; grid-row: 1 / 3; grid-template-columns: minmax(0, 1fr); margin: 0; gap: 20px; padding: 20px; } :is([data-layout=rail], [data-layout=trade]) #side { grid-template-columns: minmax(0, 1fr); }
     :is([data-layout=rail], [data-layout=trade]) #options { margin: 0; } :is([data-layout=rail], [data-layout=trade]) #chart { height: max(460px, calc(100vh - 340px)); } :is([data-layout=rail], [data-layout=trade]) .oi { min-width: 84px; } :is([data-layout=rail], [data-layout=trade]) #options :is(th, td) { padding-inline: 7px; } }
   @media (min-width: 861px) and (max-width: 1800px) { :is([data-layout=rail], [data-layout=trade]) #closing { display: none; } :is([data-layout=rail], [data-layout=trade]) :is(#tools, #tfs) { gap: 3px; } :is([data-layout=rail], [data-layout=trade]) #tools button { padding: 5px 6px; gap: 4px; } :is([data-layout=rail], [data-layout=trade]) #tfs button { padding: 5px 7px; } :is([data-layout=rail], [data-layout=trade]) #panel > div { padding: 9px 8px; } } /* the chart's price tag shows the same countdown */
   @media (max-width: 860px) { /* no room beside the chart: tiles above it, the sign below */
-    #desk { grid-template-columns: minmax(0, 1fr); gap: 10px; } #panel { display: contents; } #panel > div { padding: 10px 12px; } #chartCard { order: 2; } #boxView { order: 3; } #panel .label { display: none; }
-    #tfs { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; } #tfs button { height: auto; align-items: center; text-align: center; padding: 7px 4px; } #tfs svg { display: none; } #closing { margin-top: 4px; }
+    #desk { grid-template-columns: minmax(0, 1fr); gap: 10px; } #panel { display: contents; } #panel > div { padding: 10px 12px; } #chartCard { order: 2; } #boxView { order: 3; } #dials { order: 4; grid-template-columns: 1fr 1fr; gap: 10px; } #panel .label { display: none; }
+    #tfs { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; } #tfs button { height: auto; align-items: center; text-align: center; padding: 7px 4px; } #tfs svg { display: none; } #closing { margin-top: 4px; }
     #tools { display: flex; overflow-x: auto; padding: 5px; scrollbar-width: none; } #tools button { flex: none; }
     #desk.big { grid-template-rows: auto auto minmax(0, 1fr); } #desk.big #boxView { display: none; } }
   @media (max-width: 600px) { #bar .row { gap: 4px; } #bar button, #bar .pill { padding: 4px 7px; font-size: .82rem; white-space: nowrap; } #eventList li, #side { grid-template-columns: minmax(0, 1fr); } #call { padding: 16px; } #verdict { font-size: 3rem; } .meter canvas { width: 130px; height: 72px; } .meter strong { font-size: 1.25rem; } #ohlc { font-size: .72rem; } [data-menu] #chart { height: 62vh; } }
@@ -130,6 +138,12 @@
       <p id="closing" class="small"></p><div id="progress" aria-hidden="true"><i></i></div></div>
     <div><p class="label">Draw</p><div id="tools" role="group" aria-label="Drawing tools"></div></div>
     <section id="boxView" aria-label="Signal and levels"><p class="label">Signal</p><strong id="sign">-</strong><dl id="signLevels"></dl><p class="small muted" id="signNote"></p></section>
+  </div>
+  <div id="dials">
+    <section><h2>Candle time</h2><svg id="timeDial" viewBox="0 0 200 104" aria-hidden="true"></svg><p id="timeText"></p></section>
+    <section><h2>Strategies</h2><svg viewBox="0 0 200 104" aria-hidden="true"><path pathLength="100" stroke-width="18" d="M20 100a80 80 0 0 1 160 0"/><path id="downArc" class="down" pathLength="100" stroke-width="18" d="M180 100a80 80 0 0 0-160 0"/><path id="upArc" class="up" pathLength="100" stroke-width="18" d="M20 100a80 80 0 0 1 160 0"/></svg><p id="voteText"></p></section>
+    <section><h2>Candle size</h2><svg id="sizeDial" viewBox="0 0 200 70" preserveAspectRatio="none" aria-hidden="true"></svg><p id="sizeText"></p></section>
+    <section><h2 id="dayTitle">Today's range</h2><div id="dayBar" aria-hidden="true"><i></i></div><p id="dayText"></p></section>
   </div>
   </div>
 
@@ -590,6 +604,25 @@ function showClock() {
   $('progress').hidden = !text;
   $('progress').firstChild.style.width = text ? `${Math.min(100, (Date.now() / 1000 - bars.at(-1).time) / SECONDS[tf] * 100)}%` : 0;
   series.applyOptions({ title: text }); // beside the live price on the price scale
+  showDials(text);
+}
+function showDials(left) { // every gauge shows the live chart, Strategies follows the candle being looked at
+  const last = bars.at(-1);
+  if (root.dataset.layout !== 'tiles' || !last) return;
+  const text = (id, label, value) => $(id).replaceChildren(label, Object.assign(document.createElement('b'), { textContent: value }));
+  const gone = left ? Math.min(1, (Date.now() / 1000 - last.time) / SECONDS[tf]) : 1, turn = (at, from, to, way = '') => `<line class="${way}" x1="${100 - from * Math.cos(at * Math.PI)}" y1="${100 - from * Math.sin(at * Math.PI)}" x2="${100 - to * Math.cos(at * Math.PI)}" y2="${100 - to * Math.sin(at * Math.PI)}"/>`;
+  $('timeDial').innerHTML = `<g stroke-width="2">${Array.from({ length: 61 }, (_, i) => turn(i / 60, 78, 94, i / 60 <= gone ? 'on' : '')).join('')}</g>${left ? `<g stroke-width="3" stroke-linecap="round">${turn(gone, 0, 70, 'on')}</g>` : ''}`;
+  if (left) text('timeText', 'Closes in ', left); else $('timeText').textContent = 'No candle is forming now';
+
+  const sizes = bars.slice(-40).map(b => b.high - b.low), most = Math.max(...sizes) || 1, usual = sizes.slice(0, -1).sort((a, b) => a - b)[Math.floor((sizes.length - 1) / 2)] ?? 0;
+  $('sizeDial').innerHTML = `<g stroke-width="2.4">${sizes.map((x, i) => `<line class="${i === sizes.length - 1 ? 'on' : ''}" ${i === sizes.length - 1 ? '' : 'style="stroke:var(--accent)"'} x1="${3 + i * 5}" x2="${3 + i * 5}" y1="70" y2="${68 - x / most * 66}"/>`).join('')}</g>`;
+  text('sizeText', `Usual ${money(usual)}, now `, money(sizes.at(-1)));
+
+  const day = t => new Date(t * 1000).toDateString(), today = bars.filter(b => day(b.time) === day(last.time)), low = Math.min(...today.map(b => b.low)), high = Math.max(...today.map(b => b.high));
+  const part = high > low ? Math.round((last.close - low) / (high - low) * 100) : 50;
+  $('dayTitle').textContent = day(last.time) === new Date().toDateString() ? "Today's range" : "Last day's range";
+  $('dayBar').firstChild.style.width = `${part}%`;
+  text('dayText', `${money(low)} to ${money(high)}, price at `, `${part}%`);
 }
 let tool = '', first = null, second = null, hover = null; // first and second: points clicked so far, hover: point under the mouse
 let drawings = {};                         // market: [{ tool, a, b, w }], w is a channel's width in price, points are { t: time, p: price } so they fit every candle size
@@ -818,6 +851,8 @@ function showChecks(b, i, side) { // side: the way price broke out, 0 while it i
   list.push(['Options (calls against puts)', o.off || o.wait || o.side === undefined ? null : o.side, o.off ? 'Not used' : o.wait ? 'Checking' : '']);
   const same = found && side ? found.filter(v => v === side).length : 0, up = found ? found.filter(v => v > 0).length : 0, down = found ? found.filter(v => v < 0).length : 0;
   $('checksTitle').textContent = side ? `${same} of 4 strategies agree` : `Strategies: ${up} up, ${down} down`;
+  $('upArc').setAttribute('stroke-dasharray', `${up * 25} 200`); $('downArc').setAttribute('stroke-dasharray', `${down * 25} 200`);
+  $('voteText').textContent = found ? `${up} up, ${down} down, ${4 - up - down} no side` : 'Not enough candles yet';
   $('checks').replaceChildren(...list.map(([name, v, text]) => {
     const row = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
     dt.textContent = name; dd.textContent = text || (v === null ? 'No data' : `${v > 0 ? '▲ ' : v < 0 ? '▼ ' : ''}${names[v]}`);

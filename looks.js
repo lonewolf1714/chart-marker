@@ -1,6 +1,6 @@
 // The colours, layouts and candles the user can pick. The colours themselves are in style.css. Loaded in <head>, so a page opens in the saved look.
-const LOOKS = { smoke: 'Smoke black', black: 'Pure black', red: 'Red, white and black', steel: 'Deep sea and silver', navy: 'Navy, grey and orange', green: 'Black, green and white', crimson: 'Charcoal and dark red', slate: 'Midnight and slate blue' };
-const LAYOUTS = { rail: ['Icon bar', 'M2 3h5v26H2zM10 3h36v4H10zM10 10h22v19H10zM35 10h11v19H35z'], trade: ['Trade desk', 'M2 3h44v4H2zM2 10h29v3H2zM2 16h29v13H2zM34 10h12v19H34z'], focus: ['Big chart', 'M2 3h44v3H2zM2 9h44v20H2z'], left: ['Tools left', 'M2 3h44v5H2zM2 11h10v18H2zM15 11h31v18H15z'],
+const LOOKS = { paper: 'White, grey and black', smoke: 'Smoke black', black: 'Pure black', red: 'Red, white and black', steel: 'Deep sea and silver', navy: 'Navy, grey and orange', green: 'Black, green and white', crimson: 'Charcoal and dark red', slate: 'Midnight and slate blue' };
+const LAYOUTS = { tiles: ['Tiles and gauges', 'M2 3h44v4H2zM2 10h30v19H2zM35 10h11v4H35zM35 16h11v4H35zM35 22h11v7H35z'], rail: ['Icon bar', 'M2 3h5v26H2zM10 3h36v4H10zM10 10h22v19H10zM35 10h11v19H35z'], trade: ['Trade desk', 'M2 3h44v4H2zM2 10h29v3H2zM2 16h29v13H2zM34 10h12v19H34z'], focus: ['Big chart', 'M2 3h44v3H2zM2 9h44v20H2z'], left: ['Tools left', 'M2 3h44v5H2zM2 11h10v18H2zM15 11h31v18H15z'],
   top: ['Tools right', 'M2 3h44v5H2zM2 11h31v18H2zM36 11h10v18H36z'], side: ['Side menu', 'M2 3h9v26H2zM14 3h22v26H14zM39 3h7v26h-7z'], wide: ['Tools below', 'M2 3h44v5H2zM2 11h44v12H2zM2 26h13v3H2zM18 26h13v3H18zM34 26h12v3H34z'] };
 const CANDLES = { capsule: ['Capsule', 'M10 7a4 4 0 0 1 8 0v18a4 4 0 0 1-8 0zM12 11v10a2 2 0 0 0 4 0V11a2 2 0 0 0-4 0zM29 9a4 4 0 0 1 8 0v12a4 4 0 0 1-8 0zM31 12v6a2 2 0 0 0 4 0v-6a2 2 0 0 0-4 0z'],
   neon: ['Neon', 'M14 2h2v5h5v18h-5v5h-2v-5H9V7h5zM11 9v14h8V9zM32 4h2v5h5v13h-5v5h-2v-5h-5V9h5zM29 11v9h8v-9z'],
@@ -12,9 +12,10 @@ const CANDLES = { capsule: ['Capsule', 'M10 7a4 4 0 0 1 8 0v18a4 4 0 0 1-8 0zM12
   baseline: ['Up / down line', 'M3 15h42v2H3zM5 14L15 4l8 10zM24 18l10 10 9-10z'] };
 const NOTE = { candles: 'Smooth trend shows averages, not real prices. Signals always use the real candles.' };
 const root = document.documentElement, narrow = matchMedia('(max-width: 1100px)');
-const setMenu = () => { root.dataset.menu = !narrow.matches && ['side', 'rail'].includes(root.dataset.layout) ? root.dataset.layout : 'top'; };
+const setMenu = () => { root.dataset.menu = !narrow.matches && ['side', 'rail', 'tiles'].includes(root.dataset.layout) ? root.dataset.layout : 'top'; };
+const KEY = { look: 'look-2', layout: 'layout-2', candles: 'candles' }; // renamed when the first look and layout changed, so everyone sees the new ones once
 for (const [kind, list] of [['look', LOOKS], ['layout', LAYOUTS], ['candles', CANDLES]]) {
-  let kept; try { kept = localStorage.getItem(kind); } catch {}
+  let kept; try { kept = localStorage.getItem(KEY[kind]); } catch {}
   root.dataset[kind] = Object.hasOwn(list, kept ?? '') ? kept : Object.keys(list)[0];
 }
 setMenu(); narrow.addEventListener('change', setMenu);
@@ -31,7 +32,7 @@ document.addEventListener('DOMContentLoaded', () => {
       input.type = 'radio'; input.name = kind; input.checked = root.dataset[kind] === id;
       input.onchange = () => {
         root.classList.add('switching'); root.dataset[kind] = id; setMenu(); // all colours change at once, without fading
-        try { localStorage.setItem(kind, id); } catch {}
+        try { localStorage.setItem(KEY[kind], id); } catch {}
         document.dispatchEvent(new CustomEvent('look', { detail: kind }));
         void document.body.offsetWidth; setTimeout(() => root.classList.remove('switching'), 50);
       };
