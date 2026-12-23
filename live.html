@@ -290,7 +290,10 @@ async function fetchBars(market, tf, limit) {
   }
   return getJson(`/api/bars?market=${market}&tf=${tf}`);
 }
+// On the web link there is no server.py, so only what the browser can fetch itself works: Bitcoin's chart.
+const WEB = !['127.0.0.1', 'localhost'].includes(location.hostname), WEB_NOTE = 'On this web link only Bitcoin has live prices. Download the free version to your computer for the other markets, options and news.';
 async function getJson(url) {
+  if (WEB) throw new Error('needs the downloaded version');
   const r = await fetch(url), data = await r.json();
   if (!r.ok) throw new Error(data.error);
   return data;
@@ -491,12 +494,11 @@ function paintTrade(c, mediaSize, x, y, box) {
   const { i, outcome } = shown;
   for (const t of showTrades ? shown.trades : shown.trades.filter(t => shown.trade && t.at === shown.read.at)) {
     const up = t.kind === 'long', b = bars[t.at], tip = y(up ? b.low : b.high), way = up ? 1 : -1, end = tradeEnd(t);
-    c.globalAlpha = t.why ? .55 : 1; c.setLineDash(t.why ? [4, 4] : []); // dashed: options or news stopped it
-    if (t === shown.trades.at(-1)) { // older trades keep only their arrow, so the candles stay clear
+    if (t === shown.trades.at(-1) && !t.why) { // older trades, and those that options or news stopped, keep only their arrow
       box(t.at + .5, end, t.entry, targetOf(t), UP);
       box(t.at + .5, end, t.entry, t.sl, DOWN);
     }
-    c.setLineDash([]);
+    c.globalAlpha = t.why ? .55 : 1;
     c.fillStyle = up ? UP : DOWN; // arrow at the candle that broke out
     c.beginPath(); c.moveTo(x(t.at), tip + 7 * way); c.lineTo(x(t.at) - 7, tip + 19 * way); c.lineTo(x(t.at) + 7, tip + 19 * way); c.fill();
     c.globalAlpha = 1;
@@ -511,18 +513,14 @@ function paintTrade(c, mediaSize, x, y, box) {
 }
 
 const tradeEnd = t => t.result === 'open' ? Math.max(t.at + 13, shown.i + 3) : Math.max(t.end + .5, t.at + 3); // the last candle its box reaches
-function tradeLabels() { // the newest trade gets its prices, older ones only how they ended
-  const time = chart.timeScale(), labels = [], y = p => series.priceToCoordinate(p), ENDS = { open: 'open', sl: 'hit SL', target: 'hit target', 'day end': 'closed at day end' };
-  for (const t of [...shown.trades].reverse()) {
-    const x = time.logicalToCoordinate(t.at) + time.options().barSpacing / 2 + 4, up = t.kind === 'long', newest = t === shown.trades.at(-1), top = y(up ? targetOf(t) : t.sl), bottom = y(up ? t.sl : targetOf(t));
-    if (top === null || bottom === null || t.why && !newest) continue;
-    const add = (text, colour, y, step) => labels.push({ text, colour, x: Math.min(x, time.width() - text.length * 7.2), y, step }); // about 7 px a letter, so it stays on a phone
-    const name = `${t.kind.toUpperCase()}${newest ? ` ${money(t.entry)}` : ''}, ${t.why.startsWith('the options are still') ? 'checking options' : t.why ? 'not taken' : ENDS[t.result]}`;
-    if (!newest) { const tip = y(up ? bars[t.at].low : bars[t.at].high); if (tip !== null) add(name, up ? UP : DOWN, up ? tip + 32 : tip - 24, up ? 15 : -15); continue; }
-    add(name, INK, y(t.entry) - 5, -15);
-    add(`${up ? 'Target' : 'SL'} ${money(up ? targetOf(t) : t.sl)}`, up ? UP : DOWN, top - 5, -15);
-    add(`${up ? 'SL' : 'Target'} ${money(up ? t.sl : targetOf(t))}`, up ? DOWN : UP, bottom + 14, 15);
-  }
+function tradeLabels() { // only the newest trade gets words: its stop loss and target
+  const time = chart.timeScale(), labels = [], y = p => series.priceToCoordinate(p), t = shown.trades.at(-1);
+  if (!t || t.why) return labels;
+  const x = time.logicalToCoordinate(t.at) + time.options().barSpacing / 2 + 4, up = t.kind === 'long', top = y(up ? targetOf(t) : t.sl), bottom = y(up ? t.sl : targetOf(t));
+  if (top === null || bottom === null) return labels;
+  const add = (text, colour, y, step) => labels.push({ text, colour, x: Math.min(x, time.width() - text.length * 7.2), y, step }); // about 7 px a letter, so it stays on a phone
+  add(`${up ? 'Target' : 'SL'} ${money(up ? targetOf(t) : t.sl)}`, up ? UP : DOWN, top - 5, -15);
+  add(`${up ? 'SL' : 'Target'} ${money(up ? t.sl : targetOf(t))}`, up ? DOWN : UP, bottom + 14, 15);
   return labels;
 }
 function paintLines(c, width) {
@@ -609,6 +607,7 @@ function showClock() {
 function showDials(left) { // every gauge shows the live chart, Strategies follows the candle being looked at
   const last = bars.at(-1);
   if (root.dataset.layout !== 'tiles' || !last) return;
+  $('dials').style.visibility = '';
   const text = (id, label, value) => $(id).replaceChildren(label, Object.assign(document.createElement('b'), { textContent: value }));
   const gone = left ? Math.min(1, (Date.now() / 1000 - last.time) / SECONDS[tf]) : 1, turn = (at, from, to, way = '') => `<line class="${way}" x1="${100 - from * Math.cos(at * Math.PI)}" y1="${100 - from * Math.sin(at * Math.PI)}" x2="${100 - to * Math.cos(at * Math.PI)}" y2="${100 - to * Math.sin(at * Math.PI)}"/>`;
   $('timeDial').innerHTML = `<g stroke-width="2">${Array.from({ length: 61 }, (_, i) => turn(i / 60, 78, 94, i / 60 <= gone ? 'on' : '')).join('')}</g>${left ? `<g stroke-width="3" stroke-linecap="round">${turn(gone, 0, 70, 'on')}</g>` : ''}`;
@@ -1038,6 +1037,7 @@ async function start() {
   $('title').textContent = MARKETS[market];
   setTool(''); showEvents(); showYear(); showPaper();
   clearTimeout(timer);
+  $('dials').style.visibility = 'hidden'; // until this market has prices, or they would show the last one's
   bars = []; picked = shown = zoom = drawn = null; sliding++; lineKey = '';
   lines.forEach(l => series.removePriceLine(l)); lines = [];
   document.querySelectorAll('[data-market]').forEach(b => b.setAttribute('aria-pressed', b.dataset.market === market));
@@ -1095,8 +1095,9 @@ async function start() {
       $('dot').className = '';
       $('age').textContent = `not updating (${e.message})`;
       if (!bars.length) {
-        $('verdict').textContent = 'No prices';
-        $('say').textContent = market === 'BTC' ? 'Check your internet.' : e.message.startsWith('unknown') ? 'The "Live chart" window is an older copy. Close it and open "Start live chart.bat" again.' : 'Open this page with "Start live chart.bat" and check your internet.';
+        $('verdict').textContent = $('mini').textContent = 'No prices';
+        if (WEB) $('hint').textContent = WEB_NOTE;
+        $('say').textContent = market === 'BTC' ? 'Check your internet.' : WEB ? WEB_NOTE : e.message.startsWith('unknown') ? 'The "Live chart" window is an older copy. Close it and open "Start live chart.bat" again.' : 'Open this page with "Start live chart.bat" and check your internet.';
       }
     }
     if (id === run) timer = setTimeout(tick, market === 'BTC' ? 2000 : live ? 1000 : 10000);
@@ -1178,7 +1179,7 @@ async function loadNews() {
   } catch {
     if (id !== market) return;
     worldMood = '';
-    for (const k of ['news', 'world']) { $(k + 'Verdict').textContent = 'News is not loading'; $(k + 'Count').textContent = 'Open this page with "Start live chart.bat".'; $(k + 'List').replaceChildren(); setMeter(k + 'Meter', null); }
+    for (const k of ['news', 'world']) { $(k + 'Verdict').textContent = 'News is not loading'; $(k + 'Count').textContent = WEB ? WEB_NOTE : 'Open this page with "Start live chart.bat".'; $(k + 'List').replaceChildren(); setMeter(k + 'Meter', null); }
   }
   newsTimer = setTimeout(loadNews, 300000);
 }
@@ -1333,7 +1334,7 @@ else {
   });
   series = chart.addCustomSeries(softCandles, {
     autoscaleInfoProvider: original => { // keep the marked lines in view
-      const newest = showTrades && shown?.trades.at(-1), inView = newest && tradeEnd(newest) > (chart.timeScale().getVisibleLogicalRange()?.from ?? Infinity);
+      const newest = showTrades && shown?.trades.at(-1), inView = newest && !newest.why && tradeEnd(newest) > (chart.timeScale().getVisibleLogicalRange()?.from ?? Infinity);
       const info = original(), marks = [...(inView ? [newest.sl, targetOf(newest)] : []), ...lines.map(l => l.options().price), ...(showLines && shown ? shown.lines.filter(l => l.distance <= 2).map(l => l.price) : [])];
       if (info?.priceRange && marks.length) {
         info.priceRange.minValue = Math.min(info.priceRange.minValue, ...marks);

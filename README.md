@@ -2,6 +2,8 @@
 
 Live charts for Bitcoin, Nifty 50, Bank Nifty, Sensex and crude oil, with price action, chart patterns, news and paper trading. It runs on your own computer.
 
+**Try it in the browser:** https://lonewolf1714.github.io/chart-marker/live.html (Bitcoin only; the other markets, options and news need the download below).
+
 ## Start it (Windows)
 
 1. Install [Python 3](https://www.python.org/downloads/) and tick "Add python.exe to PATH".
