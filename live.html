@@ -59,6 +59,8 @@
   #options th, #options td { padding: 7px 10px; text-align: right; font-weight: 400; white-space: nowrap; } #options thead th { color: var(--muted); } #options thead tr:first-child th { text-align: center; color: var(--ink); font-weight: 600; } #options tbody :is(td, th) { border-top: 1px solid var(--line); } #options tbody th, #options thead tr:last-child th:nth-child(6) { text-align: center; font-weight: 600; } #options .atm { background: var(--soft); }
   #options .putOi, #options thead tr:last-child th:nth-child(n+7), #options tbody th ~ td { text-align: left; } .oi { min-width: 120px; background: no-repeat 0 100% / var(--part) 4px linear-gradient(var(--accent), var(--accent)); } .callOi { background-position: 100% 100%; background-image: linear-gradient(var(--ink), var(--ink)); }
   #news { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
+  #star { margin-top: 14px; } #star > * + * { margin-top: 10px; } #starSide { font-size: 1.5rem; } #star [data-way=up], #starSide[data-kind=long] { color: var(--up); } #star [data-way=down], #starSide[data-kind=short] { color: var(--down); }
+  #starLevels { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; } #starLevels:empty { display: none; } #starLevels dd { margin: 2px 0 0; font-weight: 500; color: var(--ink); }
   #paper > * + *, #year > * + * { margin-top: 13px; }
   #paperMoney { font-size: 3.2rem; font-weight: 500; line-height: 1; letter-spacing: -.04em; display: block; margin-bottom: 6px; } #risk { width: 100px; font: inherit; color: var(--ink); background: var(--well); border: 1px solid var(--edge); border-radius: var(--pill); box-shadow: var(--dip); padding: 7px 14px; }
   .scroll { overflow-x: auto; } table { width: 100%; border-collapse: collapse; font-size: .9rem; }
@@ -154,6 +156,14 @@
   </div>
   </div>
 
+  <section id="star" class="card" aria-labelledby="starTitle">
+    <div class="row spread"><h2 id="starTitle">★ Pattern trade</h2><button id="starTake" class="main-button">Take on paper</button></div>
+    <p><strong id="starSide"></strong> <span id="starSay" class="small"></span></p>
+    <dl id="starLevels"></dl>
+    <p id="starWhy" class="small" role="status"></p>
+    <p class="muted small">Separate from the normal signal. At T1 half is closed and the stop loss of the rest moves to the entry. Without T1 in 40 candles it is closed. In tests on about 2,000 of these, T1 was reached 42% of the time and T2 18%, and <span id="starRecord"></span> Options and big news are not checked here.</p>
+  </section>
+
   <section id="call" class="hero" aria-label="The call">
     <div>
       <div class="row"><span class="pill" id="when">Right now</span><span class="pill"><span id="dot"></span><span id="price"></span><span id="age"></span></span></div>
@@ -215,7 +225,7 @@
     <div class="row spread"><h2 id="yearTitle">If you had followed every signal</h2><button id="yearRun">Check the last year</button></div>
     <div class="scroll" id="yearTable" hidden><table><thead><tr><th>Candles</th><th>After fees</th><th>Trades</th><th>Won</th><th>Before fees</th><th>Worst fall</th><th>Period</th></tr></thead><tbody id="yearRows"></tbody></table></div>
     <p id="yearNote" class="muted small" role="status"></p>
-    <p class="muted small">Takes a trade when a candle closes past the last swing high or low (Price action) or outside the box or zone (Box break), and at least 3 of the 4 strategies agree. Options and big news are not checked here, as old ones are not available. Fees are assumed: 0.1% of the trade's value for Bitcoin, 0.06% for the others. Real orders can fill at a worse price. Past results do not tell you what comes next.</p>
+    <p class="muted small">Takes a trade when a candle closes past the last swing high or low (Price action) or outside the box or zone (Box break), and at least 3 of the 4 strategies agree. Options and big news are not checked here, as old ones are not available. Rows with ★ take every ★ pattern trade instead, with half closed at T1 and the rest at T2. Fees are assumed: 0.1% of the trade's value for Bitcoin, 0.06% for the others. Real orders can fill at a worse price. Past results do not tell you what comes next.</p>
   </section>
 
   <section id="events" class="card" data-tab="news" hidden>
@@ -320,6 +330,8 @@ function linesAt(i) { // lines close enough to matter, nearest first
 }
 // Price action at candle i: what action.js found, plus the zones near enough to matter and how likely price is to reach them.
 const ACTION_NAME = z => z.gap ? 'Price gap' : z.side > 0 ? 'Big buy zone' : 'Big sell zone';
+const starTrade = (p, i) => patternTrade(bars.slice(0, i + 1), p, isIndex() && tf !== '1d'); // as it stood when candle i closed
+const starOpen = () => shown?.action?.star?.result === 'open' ? shown.action.star : null;
 function actionAt(i) {
   if (i < 30) return null;
   const found = priceAction(bars.slice(0, i + 1)), close = bars[i].close, size = bars.slice(i - 13, i + 1).reduce((s, b) => s + b.high - b.low, 0) / 14;
@@ -327,8 +339,9 @@ function actionAt(i) {
   const blocks = near(found.blocks), first = side => blocks.find(z => z.side === side);
   const zones = [first(1), first(-1), near(found.gaps).map(z => ({ ...z, gap: true }))[0]].filter(Boolean).map(z => ({ ...z, hit: hitChance(z.distance) }));
   const setups = setupsNow(found.setups, i, close, size), made = found.setups.findLast(z => z.turned && z.result !== 'lost' && i - z.turned <= TIME) ?? null, covered = z => made && z.side === made.side && z.bottom < Math.max(made.level, made.sl) && z.top > Math.min(made.level, made.sl);
-  for (const p of found.past) if (p.result !== 'lost' && STEADY.test(p.name)) p.checks = breakChecks(bars, p);
-  return { ...found, zones: zones.filter(z => !covered(z)), made, setups, signs: actionSigns(found, i, close), more: moreAt(i, found) };
+  for (const p of found.past) if (STEADY.test(p.name)) p.checks = breakChecks(bars, p);
+  const star = found.past.findLast(isStrong);
+  return { ...found, zones: zones.filter(z => !covered(z)), made, setups, star: star && starTrade(star, i), signs: actionSigns(found, i, close), more: moreAt(i, found) };
 }
 
 // ---- yesterday, the first 15 minutes, the bigger chart and volume ----
@@ -409,7 +422,7 @@ function paintPatterns(c, width) { // only what is finished and has not failed; 
   const a = shown.action, labels = [], i = shown.i, label = labelInto(labels, width);
   if (!a) return labels;
   c.lineWidth = 1.2; c.lineJoin = 'round'; c.setLineDash([]);
-  const z = a.made;
+  const z = a.made, star = starOpen();
   if (z && y(z.level) !== null && y(z.sl) !== null) { // from where price left the level to a little past now
     const from = x(z.at), end = x(i) + 8 * chart.timeScale().options().barSpacing, colour = z.side > 0 ? UP : DOWN;
     c.globalAlpha = .16; c.fillStyle = colour; c.fillRect(from, Math.min(y(z.level), y(z.sl)), end - from, Math.abs(y(z.level) - y(z.sl))); c.globalAlpha = 1;
@@ -442,7 +455,7 @@ function paintPatterns(c, width) { // only what is finished and has not failed; 
       c.setLineDash([]);
       // next to a buy or sell area its trade lines would be too much, they stay in the list
       const plan = p.plan, end = x(i) + 8 * chart.timeScale().options().barSpacing;
-      if (main && plan && !z) for (const [name, price, colour] of [['TP', plan.tp, UP], ['Entry', plan.entry, INK], ['SL', plan.sl, DOWN]]) if (y(price) !== null) {
+      if (main && plan && !z && !star) for (const [name, price, colour] of [['TP', plan.tp, UP], ['Entry', plan.entry, INK], ['SL', plan.sl, DOWN]]) if (y(price) !== null) {
         c.strokeStyle = colour; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(x(i), y(price)); c.lineTo(end, y(price)); c.stroke(); c.setLineDash([]);
         if (end > 0) (labels.first ??= []).push({ text: name, colour, x: x(i) + 8, y: y(price) - 4, step: (price > plan.entry ? -1 : 1) * 14 });
       }
@@ -457,7 +470,35 @@ function paintPatterns(c, width) { // only what is finished and has not failed; 
     if (show.length < 4 && !show.some(q => p.points[0].i < q.done && p.done > q.points[0].i)) show.push(p);
   const main = show.find(p => !p.end);
   for (const p of show) draw(p, p === main, p.end ? isStrong(p) ? .8 : .6 : 1);
+  if (star) { // the open pattern trade: its entry, stop loss and both targets
+    const gap = chart.timeScale().options().barSpacing, from = x(star.at), end = x(i) + 10 * gap, up = star.kind === 'long';
+    c.lineWidth = 1.6; c.setLineDash([6, 3]);
+    for (const [name, price, colour] of starRows(star)) if (y(price) !== null && end > 0) {
+      c.strokeStyle = colour; c.beginPath(); c.moveTo(from, y(price)); c.lineTo(end, y(price)); c.stroke();
+      (labels.first ??= []).push({ text: `★ ${name} ${money(price)}`, colour, x: Math.max(4, Math.min(from + 4, width - 130)), y: y(price) + (name === 'SL' === up ? 14 : -5), step: name === 'SL' === up ? 15 : -15 });
+    }
+    c.setLineDash([]);
+  }
   return [...labels.first ?? [], ...labels];
+}
+const starRows = s => [['Entry', s.entry, INK], ['SL', s.hit === undefined ? s.sl : s.entry, DOWN], ['T1', s.t1, UP], ['T2', s.t2, UP]].filter(([name]) => s.hit === undefined || name !== 'Entry'); // after T1 the stop is at the entry
+const STAR_RECORD = { '5m': -14, '15m': -6, '1h': -2, '1d': 1 }; // average result per 100 risked, after fees
+const STAR_END = { sl: 'Hit the stop loss', t2: 'Reached T1 and T2', even: 'Reached T1, the rest closed at the entry', time: 'Closed, T1 took too long', 'day end': 'Closed at the end of the day', none: 'No trade, it was too late to enter', open: 'Still open' };
+function showStar() {
+  const s = shown?.action?.star, open = starOpen(), i = shown?.i, why = whyNotStar(), past = picked !== null, part = `, ${s?.r >= 0 ? 'made' : 'lost'} about ${Math.abs((s?.r ?? 0) * 100).toFixed(0)} per 100 risked before fees`;
+  $('starSide').textContent = open ? open.kind.toUpperCase() : 'WAIT'; $('starSide').dataset.kind = open?.kind ?? '';
+  $('starSay').textContent = open ? `${s.name} finished ${since(i - s.at)}.${s.hit === undefined ? '' : ' T1 reached, stop loss now at the entry.'}`
+    : `No ★ pattern trade ${past ? 'was open then' : 'now'}.${s ? ` Last one: ${s.name}, ${s.kind.toUpperCase()}. ${STAR_END[s.result]}${s.r === undefined ? '' : part}.` : ''}`;
+  $('starLevels').replaceChildren(...(open ? [['Entry', s.entry, ''], ['Stop loss (SL)', s.hit === undefined ? s.sl : s.entry, 'down'], ['T1, close half', s.t1, 'up'], ['T2, close the rest', s.t2, 'up']] : []).map(([name, price, way]) => {
+    const row = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
+    dt.textContent = name; dt.dataset.way = way; dd.textContent = money(price); row.append(dt, dd);
+    return row;
+  }));
+  let after = '';
+  if (past && open) { const p = priceAction(bars.slice(0, i + 1)).past.findLast(q => q.done === s.at && q.name === s.name), end = p && starTrade(p, finishedCount() - 1); if (end) after = `What happened: ${STAR_END[end.result]}${end.r === undefined ? '' : `, ${end.r >= 0 ? 'made' : 'lost'} about ${Math.abs(end.r * 100).toFixed(0)} per 100 risked before fees`}.`; }
+  $('starTake').hidden = !open || past; $('starTake').disabled = !!why;
+  $('starWhy').textContent = after || (open && !past ? why : '');
+  const net = STAR_RECORD[tf]; $('starRecord').textContent = `after fees ${TFS[tf]} candles ${net >= 0 ? 'made' : 'lost'} about ₹${Math.abs(net)} per ₹100 risked.`;
 }
 const STRONG_NOTE = p => ` It broke ${p.checks.join(' and ').replace('and a strong', 'with a strong')} too. In tests ${strongRate(p.name)}% of these reached the target, other patterns 24%.`;
 function listAction(i) {
@@ -1021,7 +1062,7 @@ function show() {
     lineKey = key;
   }
 
-  listAction(i);
+  listAction(i); showStar();
   $('linesBox').hidden = !shown.lines.length;
   $('lineList').replaceChildren(...shown.lines.map(l => {
     const row = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd'), odds = document.createElement('small');
@@ -1421,7 +1462,7 @@ else {
   series = chart.addCustomSeries(softCandles, {
     autoscaleInfoProvider: original => { // keep the marked lines in view
       const newest = showTrades && shown?.trades.at(-1), inView = newest && !newest.why && (newest.result === 'open' || innerWidth >= 600) && tradeEnd(newest) > (chart.timeScale().getVisibleLogicalRange()?.from ?? Infinity);
-      const info = original(), marks = [...(inView ? [newest.sl, targetOf(newest)] : []), ...lines.map(l => l.options().price), ...(showLines && shown ? shown.lines.filter(l => l.distance <= 2).map(l => l.price) : [])];
+      const star = showPatterns && picked === null && starOpen(), info = original(), marks = [...(inView ? [newest.sl, targetOf(newest)] : []), ...(star ? starRows(star).map(r => r[1]) : []), ...lines.map(l => l.options().price), ...(showLines && shown ? shown.lines.filter(l => l.distance <= 2).map(l => l.price) : [])];
       if (info?.priceRange && marks.length) {
         info.priceRange.minValue = Math.min(info.priceRange.minValue, ...marks);
         info.priceRange.maxValue = Math.max(info.priceRange.maxValue, ...marks);

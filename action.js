@@ -57,7 +57,7 @@ function priceAction(bars) {
 
     // patterns: one of each family can be live at a time, those that broke stay in past
     const wide = fresh && steps(turns.slice(-40), size * 2.5), find = f => f(turns, size, bars) ?? f(wide, size * 1.5, bars); // small swings first, then only the big ones
-    for (const p of out.past) if (!p.end) settle(p, p.plan, p.done, b, i);
+    for (let n = out.past.length - 1; n >= 0 && i - out.past[n].done <= TIME; n--) if (!out.past[n].end) settle(out.past[n], out.past[n].plan, out.past[n].done, b, i); // older ones have ended
     for (const family in FAMILIES) {
       let p = out.live[family];
       if (p && !p.done) {
@@ -67,7 +67,7 @@ function priceAction(bars) {
       } else if (p && i - p.done > 10) p = null;
       const waiting = p && !p.done && family === 'tops' && turns.at(-1).s !== p.points.at(-1).s; // a W on its way to the middle line is not replaced by that move
       const found = family === 'flag' ? !p && findFlag(bars, i, size) : fresh && !waiting && (!p || p.done || p.at < i) && find(FAMILIES[family]);
-      if (found && (family === 'flag' || !(p && p.points.at(-1).i === found.points.at(-1).i) && !out.past.some(q => q.name === found.name && q.points.at(-1).i === found.points.at(-1).i)
+      if (found && (family === 'flag' || !(p && p.points.at(-1).i === found.points.at(-1).i) && !out.past.slice(-60).some(q => q.name === found.name && q.points.at(-1).i === found.points.at(-1).i)
         && [1, -1].every(d => (b.close - edgeAt(found.edge[d], i)) * d <= 0))) {
         p = { ...found, at: i };
         note(i, `${found.name} forming`, found.side);
@@ -207,6 +207,31 @@ const STEADY = /^(Double|Triple|Rectangle)/;
 // How often, in percent, on 1,970 of them from the six test markets, 5 minute to 1 hour candles. All other patterns: 24.
 const strongRate = name => name.startsWith('Double top') ? 52 : name.startsWith('Triple') ? 53 : name.startsWith('Double') ? 46 : 45;
 const isStrong = p => STEADY.test(p.name) && p.checks?.length >= 2;
+// The trade of a strong pattern, apart from the normal signals: in at the next candle's open, stop loss behind the pattern,
+// T1 one pattern height past the broken line, T2 two heights. Half is closed at T1, then the stop of the rest moves to the entry.
+// Without T1 within TIME candles it is closed. fixed: keep the given entry (a paper trade).
+// result: 'open' | 'sl' | 't2' | 'even' (T1, then back to the entry) | 'time' | 'day end' | 'none'; hit: the candle that reached T1; r: profit in units of risk.
+function patternTrade(bars, p, sameDay) {
+  if (!p.plan) return null;
+  const { side, entry, sl, tp } = p.plan, trade = { name: p.name, kind: side > 0 ? 'long' : 'short', at: p.done, entry: bars[p.done].close, sl, t1: tp, t2: tp + (tp - entry) };
+  return { ...trade, ...judgeTwo(bars, p.done, trade, sameDay) };
+}
+function judgeTwo(bars, i, { kind, sl, t1, t2, entry: given, fixed }, sameDay) {
+  const side = kind === 'long' ? 1 : -1, day = b => new Date(b.time * 1000).toDateString(), first = bars[i + 1];
+  const entry = first && !fixed ? first.open : given, risk = (entry - sl) * side, gain = price => (price - entry) * side / risk;
+  if (risk <= 0 || (t1 - entry) * side <= 0 || (first && sameDay && day(first) !== day(bars[i]))) return { entry, result: 'none', end: i };
+  let hit;
+  const over = (result, price, end) => ({ entry, result, hit, end, r: hit === undefined ? gain(price) : (gain(t1) + gain(price)) / 2 });
+  for (let j = i + 1; j < bars.length; j++) {
+    const b = bars[j], stop = hit === undefined ? sl : entry, reached = price => side > 0 ? b.high >= price : b.low <= price;
+    if (sameDay && day(b) !== day(bars[i])) return over('day end', bars[j - 1].close, j - 1);
+    if (side > 0 ? b.low <= stop : b.high >= stop) return over(hit === undefined ? 'sl' : 'even', side > 0 ? Math.min(b.open, stop) : Math.max(b.open, stop), j); // a candle touching both counts as the stop
+    if (hit === undefined && reached(t1)) hit = j;
+    if (hit !== undefined && reached(t2)) return over('t2', t2, j);
+    if (hit === undefined && j - i >= TIME) return over('time', b.close, j);
+  }
+  return { entry, result: 'open', hit, end: bars.length - 1 };
+}
 const REVERSAL = /shoulders|Double|Triple|Rounded|Rising wedge|Falling wedge/, CONTINUES = /flag|pennant|Ascending|Descending|Symmetrical|Bullish wedge|Bearish wedge|Cup|cup/;
 const patternKind = name => REVERSAL.test(name) ? 'Reversal' : CONTINUES.test(name) ? 'Continuation' : '';
 const usualBefore = (bars, i) => { const w = bars.slice(Math.max(0, i - 14), i); return w.length ? w.reduce((t, b) => t + b.high - b.low, 0) / w.length : 0; };
@@ -233,6 +258,9 @@ if (location.hash === '#test') {
   const backed = breakChecks(jump, { done: 60, dir: 1 }), weak = breakChecks([...quiet, quiet[0]], { done: 60, dir: 1 });
   console.assert(backed.includes('resistance') && backed.includes('a strong candle') && !weak.length, 'what backed a break', backed, weak);
   console.assert(isStrong({ name: 'Double top (M)', checks: backed }) && !isStrong({ name: 'Bullish flag', checks: backed }) && !isStrong({ name: 'Double top (M)', checks: ['a trend line'] }), 'strong pattern');
+  const two = (...list) => { const x = judgeTwo([[100, 100], ...list].map(([high, low], n) => ({ time: n, open: 100, high, low, close: low })), 0, { kind: 'long', entry: 100, sl: 90, t1: 110, t2: 120 }, false); return `${x.result} ${x.r}`; };
+  const twos = [two([111, 99], [121, 105]), two([111, 101], [112, 99]), two([101, 89]), two([111, 89]), two([121, 100]), two([105, 99]), two(...Array(40).fill([105, 99]))].join();
+  console.assert(twos === 't2 1.5,even 0.5,sl -1,sl -1,t2 1.5,open undefined,time -0.1', 'two targets', twos);
   console.assert(top.entry === 100 && top.sl === 110 && top.tp === 90, 'pattern plan', top);
   const bar = (m, close = m) => ({ time: 0, open: m, high: Math.max(m, close) + 1, low: Math.min(m, close) - 1, close }), wave = i => 100 + i * .2 + 6 * Math.sin(i * Math.PI / 10);
   const bars = [...Array(116)].map((_, i) => bar(wave(i))), before = followAction(bars, false);

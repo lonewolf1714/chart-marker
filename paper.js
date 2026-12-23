@@ -11,6 +11,10 @@ function replay(bars, sameDay, fee, from, by) {
   return RULES[by](bars, sameDay).trades.filter(t => agreed(t) && !t.against && t.r !== undefined && bars[t.at].time >= from && fee * t.entry < 10 * Math.abs(t.entry - t.sl)) // a stop this near the entry cannot be traded
     .map(t => ({ r: t.r, net: t.r - fee * t.entry / Math.abs(t.entry - t.sl) }));
 }
+function replayStars(bars, sameDay, fee, from) { // the same for the pattern trades
+  return priceAction(bars).past.filter(p => STEADY.test(p.name) && bars[p.done].time >= from).filter(p => isStrong({ ...p, checks: breakChecks(bars, p) })).map(p => patternTrade(bars, p, sameDay))
+    .filter(t => t?.r !== undefined && fee * t.entry < 10 * Math.abs(t.entry - t.sl)).map(t => ({ r: t.r, net: t.r - fee * t.entry / Math.abs(t.entry - t.sl) }));
+}
 function sumUp(trades) { // worst: the deepest fall from an earlier high, after fees
   let total = 0, high = 0, worst = 0;
   for (const t of trades) { total += t.net; high = Math.max(high, total); worst = Math.min(worst, total - high); }
@@ -33,7 +37,7 @@ async function pastBars(market, tf, since = Date.now() / 1000 - 365 * 86400 - 60
 
 let yearResult = null; // { market, rule, rows: [{ tf, days, sum } or { tf, error }] }
 async function checkYear() {
-  const id = market, by = rule, rows = [], button = $('yearRun'), from = Date.now() / 1000 - 365 * 86400;
+  const id = market, by = rule, rows = [], stars = [], button = $('yearRun'), from = Date.now() / 1000 - 365 * 86400;
   button.disabled = true;
   for (const t of Object.keys(TFS)) {
     $('yearNote').textContent = `Checking ${MARKETS[id]}, ${TFS[t]} candles...`;
@@ -41,12 +45,13 @@ async function checkYear() {
       const all = (await pastBars(id, t)).filter(b => b.time + SECONDS[t] <= Date.now() / 1000);
       await new Promise(done => setTimeout(done, 30)); // let the page show the line above
       if (all.length < 100) throw new Error('not enough prices');
-      const days = Math.round((all.at(-1).time - Math.max(from, all[59].time)) / 86400);
-      rows.push({ tf: t, days, sum: sumUp(replay(all, INDEX(id) && t !== '1d', FEE(id), from, by)) });
+      const sameDay = INDEX(id) && t !== '1d', days = Math.round((all.at(-1).time - Math.max(from, all[59].time)) / 86400);
+      rows.push({ tf: t, days, sum: sumUp(replay(all, sameDay, FEE(id), from, by)) });
+      stars.push({ tf: t, star: true, days, sum: sumUp(replayStars(all, sameDay, FEE(id), from)) });
     } catch (e) { rows.push({ tf: t, error: e.message }); }
   }
   button.disabled = false;
-  yearResult = { market: id, rule: by, rows };
+  yearResult = { market: id, rule: by, rows: [...rows, ...stars] };
   showYear();
 }
 function showYear() {
@@ -55,9 +60,9 @@ function showYear() {
   $('yearTable').hidden = !have;
   if (!have) { if (!$('yearRun').disabled) $('yearNote').textContent = 'Checks each candle size separately and takes every trade from ' + (byAction() ? 'price action' : 'box breaks') + ' that at least 3 of the 4 strategies agree with.'; return; }
   const risk = riskNow();
-  $('yearRows').replaceChildren(...yearResult.rows.map(({ tf, days, sum, error }) => {
+  $('yearRows').replaceChildren(...yearResult.rows.map(({ tf, days, sum, error, star }) => {
     const tr = document.createElement('tr'), name = document.createElement('th');
-    name.scope = 'row'; name.textContent = TFS[tf]; tr.append(name);
+    name.scope = 'row'; name.textContent = (star ? '★ ' : '') + TFS[tf]; tr.append(name);
     if (error) { const td = cell(`Could not check: ${error}`); td.colSpan = 6; tr.append(td); return tr; }
     tr.append(cell(rupees(sum.after * risk), sum.after), cell(sum.count), cell(sum.count ? `${Math.round(sum.won / sum.count * 100)}%` : '-'),
       cell(rupees(sum.before * risk), sum.before), cell(rupees(sum.worst * risk), sum.worst), cell(days >= 355 ? '1 year' : `last ${days} days`));
@@ -85,7 +90,7 @@ function whyNot() { // '' when the call on the page can be taken now
   if (read.entry === undefined) return byAction() ? 'Wait for a candle to close past the last swing high or low.' : `Price is still inside the ${read.kind}. Wait for a candle to close outside it.`;
   if (shown.block) return shown.block;
   if (Date.now() / 1000 - priceTime > 1200) return 'The market is closed.';
-  if (papers().some(t => t.market === market && t.tf === tf && t.time === bars[read.at].time)) return 'You already took this one.';
+  if (papers().some(t => !t.star && t.market === market && t.tf === tf && t.time === bars[read.at].time)) return 'You already took this one.';
   if (shown.i > read.at) return 'Too late for this one. You can take a trade during the first candle after the break.';
   const long = read.kind === 'long', sl = long ? b => b.low <= read.sl : b => b.high >= read.sl;
   if (bars.slice(read.at + 1).some(sl)) return 'Price already hit the stop loss. Wait for the next break.';
@@ -96,8 +101,25 @@ function takeTrade() {
   const { kind, sl, at } = shown.read, entry = bars.at(-1).close;
   savePapers([{ id: Date.now(), market, tf, time: bars[at].time, kind, entry, sl, fixed: true, risk: riskNow(), source: source.source ?? '', rate: source.rate ?? 1, state: 'open', price: entry }, ...papers()]);
 }
+function whyNotStar() { // the same for the pattern trade
+  const s = starOpen(), live = bars.at(-1)?.close, side = s?.kind === 'long' ? 1 : -1, now = bars.slice(s?.at + 1);
+  if (!live || !s) return 'Wait for a ★ pattern to finish.';
+  if (picked !== null) return 'Go back to live to take a trade.';
+  if (Date.now() / 1000 - priceTime > 1200) return 'The market is closed.';
+  if (papers().some(t => t.star && t.market === market && t.tf === tf && t.time === bars[s.at].time)) return 'You already took this one on paper.';
+  if (shown.i > s.at) return 'Too late to join this one. You can take it during the first candle after the pattern finishes.';
+  if (now.some(b => side > 0 ? b.low <= s.sl : b.high >= s.sl)) return 'Price already hit the stop loss.';
+  if (now.some(b => side > 0 ? b.high >= s.t1 : b.low <= s.t1)) return 'Price already reached T1.';
+  return '';
+}
+function takeStar() {
+  if (whyNotStar()) return showStar();
+  const { name, kind, sl, t1, t2, at } = starOpen(), entry = bars.at(-1).close;
+  savePapers([{ id: Date.now(), market, tf, time: bars[at].time, star: name, kind, entry, sl, t1, t2, fixed: true, risk: riskNow(), source: source.source ?? '', rate: source.rate ?? 1, state: 'open', price: entry }, ...papers()]);
+  showStar();
+}
 const feeOf = t => FEE(t.market) * t.entry / Math.abs(t.entry - t.sl);
-const ENDS = { expired: 'Never reached entry', 'other side': 'Cancelled, broke the other way', sl: 'Stop loss', target: 'Target hit', 'day end': 'Closed at day end', none: 'Cancelled, the day ended' };
+const ENDS = { t2: 'T1 and T2 hit', even: 'T1 hit, rest closed at entry', time: 'Closed, T1 took too long', expired: 'Never reached entry', 'other side': 'Cancelled, broke the other way', sl: 'Stop loss', target: 'Target hit', 'day end': 'Closed at day end', none: 'Cancelled, the day ended' };
 
 async function updatePapers() {
   const active = papers().filter(t => t.state === 'open'), groups = {};
@@ -114,17 +136,17 @@ async function updatePapers() {
         if (i < 0) { change(t.id, { note: 'Too old to follow with free prices.', price: null }); continue; }
         const k = t.rate / (data.rate ?? 1); // crude: keep the dollar rate of the day it was taken
         const own = k === 1 ? list : list.map(b => ({ time: b.time, open: b.open * k, high: b.high * k, low: b.low * k, close: b.close * k }));
-        const end = judge(own, i, { ...t, fixed: true }, INDEX(m) && f !== '1d');
+        const end = (t.star ? judgeTwo : judge)(own, i, { ...t, fixed: true }, INDEX(m) && f !== '1d');
         if (!papers().some(p => p.id === t.id && p.state === t.state)) continue; // closed by hand meanwhile
         const price = own.at(-1).close;
         if (end.r !== undefined) change(t.id, { state: 'done', result: ENDS[end.result], pnl: (end.r - feeOf(t)) * t.risk, note: '' });
         else if (ENDS[end.result]) change(t.id, { state: 'done', result: ENDS[end.result], pnl: 0, note: '' });
-        else change(t.id, { state: end.result, price, note: '' });
+        else change(t.id, { state: end.result, price, half: end.hit !== undefined, note: '' });
       }
     } catch { for (const t of group) change(t.id, { note: 'Prices are not loading.' }); }
   }
 }
-const openGain = t => t.state === 'open' && t.price ? ((t.price - t.entry) / (t.entry - t.sl) - feeOf(t)) * t.risk : 0;
+const openGain = t => t.state === 'open' && t.price ? (((t.half ? (t.price + t.t1) / 2 : t.price) - t.entry) / (t.entry - t.sl) - feeOf(t)) * t.risk : 0; // half: that part was closed at T1
 function closeTrade(id) {
   const t = papers().find(p => p.id === id);
   if (t) change(id, { state: 'done', result: t.price ? 'Closed by you' : 'Closed without a price', pnl: openGain(t), note: '' });
@@ -145,10 +167,10 @@ function showPaper() {
   paperKey = key;
   $('paperRows').replaceChildren(...list.slice(0, 50).map(t => {
     const tr = document.createElement('tr'), gain = t.state === 'done' ? t.pnl : openGain(t);
-    const status = t.state === 'done' ? t.result : 'Open';
+    const status = t.state === 'done' ? t.result : t.half ? 'Open, T1 hit' : 'Open';
     const state = cell(t.note ? `${status}. ${t.note}` : status);
-    tr.append(cell(`${MARKETS[t.market]}, ${TFS[t.tf] ?? t.tf.replace('m', ' min')}`), cell(t.kind.toUpperCase(), t.kind === 'long' ? 1 : -1), cell(gain ? rupees(gain) : '-', gain), state,
-      cell(money(t.entry)), cell(money(t.sl)), cell(money(targetOf(t))), cell(when(t.id / 1000)));
+    tr.append(cell(`${MARKETS[t.market]}, ${TFS[t.tf] ?? t.tf.replace('m', ' min')}${t.star ? `, ★ ${t.star}` : ''}`), cell(t.kind.toUpperCase(), t.kind === 'long' ? 1 : -1), cell(gain ? rupees(gain) : '-', gain), state,
+      cell(money(t.entry)), cell(money(t.sl)), cell(t.star ? `T1 ${money(t.t1)}, T2 ${money(t.t2)}` : money(targetOf(t))), cell(when(t.id / 1000)));
     if (t.state !== 'done') {
       const b = document.createElement('button');
       b.textContent = 'Close'; b.onclick = () => closeTrade(t.id);
@@ -162,7 +184,7 @@ function setUpPaper() {
   if (old.some(t => t.state === 'waiting')) savePapers(old.map(t => t.state === 'waiting' ? { ...t, state: 'done', result: 'Cancelled, the rule changed', pnl: 0 } : t));
   try { $('risk').value = +localStorage.getItem('risk') || 1000; } catch {}
   $('risk').onchange = () => { $('risk').value = riskNow(); try { localStorage.setItem('risk', riskNow()); } catch {} showYear(); };
-  $('take').onclick = takeTrade; $('yearRun').onclick = checkYear;
+  $('take').onclick = takeTrade; $('starTake').onclick = takeStar; $('yearRun').onclick = checkYear;
   $('paperReset').onclick = () => { if (confirm('Delete all paper trades and start again with ₹1,00,000?')) savePapers([]); };
   const loop = async () => { await updatePapers(); setTimeout(loop, 15000); };
   loop();
