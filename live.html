@@ -135,7 +135,7 @@
   <section id="chartCard" aria-label="Chart">
     <div id="bar" class="row spread">
       <div class="row"><span id="mini" class="pill" role="status">Loading</span><button id="live" class="main-button" hidden>Back to live</button></div>
-      <div class="row"><button id="fit">Fit</button><button id="toggle" aria-pressed="true">Lines</button><button id="tradesToggle" aria-pressed="true">Trades</button><button id="actionToggle" aria-pressed="true">Price action</button><button id="daysToggle" aria-pressed="true">Day levels</button><button id="prev" aria-label="One candle back">&#9664;</button><button id="next" aria-label="One candle forward">&#9654;</button><button id="full">Full screen</button></div>
+      <div class="row"><button id="fit">Fit</button><button id="toggle" aria-pressed="true">Lines</button><button id="tradesToggle" aria-pressed="true">Trades</button><button id="actionToggle" aria-pressed="true">Price action</button><button id="patternsToggle" aria-pressed="true">Patterns</button><button id="daysToggle" aria-pressed="true">Day levels</button><button id="prev" aria-label="One candle back">&#9664;</button><button id="next" aria-label="One candle forward">&#9654;</button><button id="full">Full screen</button></div>
     </div>
     <div id="stage"><p id="ohlc" class="small"></p><i id="pulse" aria-hidden="true" hidden></i><div id="chart"></div><button id="remove" hidden>Delete drawing</button></div>
     <p id="hint" class="muted small" style="margin-top:8px">Click any past candle to see what the call was then, and how it ended.</p>
@@ -307,7 +307,7 @@ async function getJson(url) {
 }
 
 // ---- drawing on the chart ----
-let showLines = true, showAction = true, showTrades = true, showDays = true;
+let showLines = true, showAction = true, showPatterns = true, showTrades = true, showDays = true;
 const lineName = l => l.shape === 'channel' ? `Channel ${l.side === 'support' ? 'bottom' : 'top'}` : `${l.shape === 'level' ? '' : 'Trend '}${l.side}`.replace(/^./, c => c.toUpperCase());
 function linesAt(i) { // lines close enough to matter, nearest first
   const found = findLines(bars.slice(0, i + 1));
@@ -326,8 +326,8 @@ function actionAt(i) {
   const near = list => list.map(z => ({ ...z, distance: Math.max(0, z.bottom - close, close - z.top) / size })).filter(z => z.distance <= 6).sort((a, b) => a.distance - b.distance);
   const blocks = near(found.blocks), first = side => blocks.find(z => z.side === side);
   const zones = [first(1), first(-1), near(found.gaps).map(z => ({ ...z, gap: true }))[0]].filter(Boolean).map(z => ({ ...z, hit: hitChance(z.distance) }));
-  const setup = setupNow(found.setups, i, close, size), covered = z => setup && z.side === setup.side && z.bottom < Math.max(setup.level, setup.sl) && z.top > Math.min(setup.level, setup.sl);
-  return { ...found, zones: zones.filter(z => !covered(z)), setup, signs: actionSigns(found, i, close), more: moreAt(i, found) };
+  const setups = setupsNow(found.setups, i, close, size), setup = setups[0], covered = z => setup && z.side === setup.side && z.bottom < Math.max(setup.level, setup.sl) && z.top > Math.min(setup.level, setup.sl);
+  return { ...found, zones: zones.filter(z => !covered(z)), setup, setups, signs: actionSigns(found, i, close), more: moreAt(i, found) };
 }
 
 // ---- yesterday, the first 15 minutes, the bigger chart and volume ----
@@ -382,11 +382,11 @@ function moreRows({ yesterday, range, candle, retest, place, bigger, volume }, i
   if (candle) rows.push([candle.name, candle.side, '', `At ${candle.level}, ${money(candle.price)}, ${since(i - candle.at)}.`]);
   return rows;
 }
-function paintAction(c, width) { // structure breaks, stop hunts and the pattern; the zones are drawn behind the candles
-  const a = shown.action, labels = [], i = shown.i;
+const x = n => chart.timeScale().logicalToCoordinate(n), y = p => series.priceToCoordinate(p);
+const labelInto = (labels, width) => (text, colour, px, py, step) => { if (px > -60 && px < width) labels.push({ text, colour, x: Math.min(Math.max(px, 4), width - 150), y: py, step }); };
+function paintAction(c, width) { // structure breaks and stop hunts; the zones are drawn behind the candles
+  const a = shown.action, labels = [], i = shown.i, label = labelInto(labels, width);
   if (!a) return labels;
-  const x = n => chart.timeScale().logicalToCoordinate(n), y = p => series.priceToCoordinate(p);
-  const label = (text, colour, px, py, step) => { if (px > -60 && px < width) labels.push({ text, colour, x: Math.min(Math.max(px, 4), width - 150), y: py, step }); };
   for (const z of a.zones) if (y(z.top) !== null) label(ACTION_NAME(z), z.gap ? PURPLE : z.side > 0 ? UP : DOWN, x(z.from) + 4, z.side > 0 ? y(z.bottom) + 14 : y(z.top) - 5, z.side > 0 ? 15 : -15);
   c.lineWidth = 1.2; c.lineJoin = 'round';
   for (const b of a.breaks.slice(-2)) { // from the turning point to the candle that closed beyond it
@@ -396,24 +396,35 @@ function paintAction(c, width) { // structure breaks, stop hunts and the pattern
     label(`${b.turn ? 'Turn' : 'Break'} ${b.side > 0 ? 'up' : 'down'}`, c.strokeStyle, x(b.from), y(b.price) - 5 * b.side + (b.side > 0 ? 0 : 9), -15 * b.side);
   }
   c.setLineDash([]);
-  const z = a.setup;
-  if (z && y(z.level) !== null && y(z.sl) !== null) { // from where price left the level to a little past now
-    const from = x(z.at), end = x(i) + 8 * chart.timeScale().options().barSpacing, colour = z.side > 0 ? UP : DOWN;
-    c.globalAlpha = .16; c.fillStyle = colour; c.fillRect(from, Math.min(y(z.level), y(z.sl)), end - from, Math.abs(y(z.level) - y(z.sl))); c.globalAlpha = 1;
-    c.strokeStyle = colour; c.beginPath(); c.moveTo(from, y(z.level)); c.lineTo(end, y(z.level)); c.stroke();
-    const text = `${setupName(z)}: ${z.side > 0 ? 'buy' : 'sell'} area`;
-    if (end > 0 && from < width) labels.first = [{ text, colour, x: Math.max(4, Math.min(end, width) - text.length * 6.6), y: y(z.level) + (z.side > 0 ? 13 : -5), step: z.side > 0 ? 15 : -15 }]; // written first, so it stays on its line
-  }
   const hunt = a.sweeps.at(-1);
   if (hunt && i - hunt.at <= 20 && y(hunt.price) !== null) {
     const tip = y(hunt.side < 0 ? bars[hunt.at].high : bars[hunt.at].low);
     c.strokeStyle = ORANGE; c.beginPath(); c.arc(x(hunt.at), tip, 6, 0, 7); c.stroke();
     label('Stop hunt', ORANGE, x(hunt.at) + 10, tip + 4, hunt.side < 0 ? -15 : 15);
   }
-  if (a.pattern) {
-    const p = a.pattern, spots = p.points.map(q => [x(q.i), y(q.p)]), side = p.dir ?? p.side;
+  return labels;
+}
+function paintPatterns(c, width) { // the sheet setups, the patterns forming now and the newest broken ones
+  const a = shown.action, labels = [], i = shown.i, label = labelInto(labels, width);
+  if (!a) return labels;
+  c.lineWidth = 1.2; c.lineJoin = 'round'; c.setLineDash([]);
+  a.setups.forEach((z, n) => { // from where price left the level to a little past now; only the first one gets its area filled
+    if (y(z.level) === null || y(z.sl) === null) return;
+    const from = x(z.at), end = x(i) + 8 * chart.timeScale().options().barSpacing, colour = z.side > 0 ? UP : DOWN;
+    if (!n) { c.globalAlpha = .16; c.fillStyle = colour; c.fillRect(from, Math.min(y(z.level), y(z.sl)), end - from, Math.abs(y(z.level) - y(z.sl))); c.globalAlpha = 1; }
+    c.strokeStyle = colour; c.beginPath(); c.moveTo(from, y(z.level)); c.lineTo(end, y(z.level)); c.stroke();
+    if (!n) { // the swings that made it
+      const start = Math.min(...z.points.map(q => q.i));
+      c.globalAlpha = .55; c.beginPath(); a.turns.filter(q => q.i >= start && q.i <= z.at && y(q.p) !== null).forEach(q => c.lineTo(x(q.i), y(q.p))); c.stroke(); c.globalAlpha = 1;
+    }
+    const text = `${setupName(z)}: ${z.side > 0 ? 'buy' : 'sell'} area`;
+    if (end > 0 && from < width) (labels.first ??= []).push({ text, colour, x: Math.max(4, Math.min(end, width) - text.length * 6.6), y: y(z.level) + (z.side > 0 ? 13 : -5), step: z.side > 0 ? 15 : -15 }); // written first, so it stays on its line
+  });
+  const z = a.setup, draw = (p, main, alpha) => { // main: the newest one, it also gets its trade lines
+    const spots = p.points.map(q => [x(q.i), y(q.p)]), side = p.dir ?? p.side;
     if (spots.every(q => q[1] !== null)) {
-      c.strokeStyle = INK; c.fillStyle = INK; c.lineWidth = 1.6;
+      c.globalAlpha = alpha;
+      c.strokeStyle = INK; c.fillStyle = INK; c.lineWidth = main ? 1.8 : 1.3;
       const legs = [...spots];
       if (p.name.startsWith('Double')) { // the way in from the middle line and the way out, so it reads as a W or M
         const middle = p.points[1].p, start = p.points[0].i, last = p.done ?? i;
@@ -421,37 +432,52 @@ function paintAction(c, width) { // structure breaks, stop hunts and the pattern
         if (n >= 0 && start - n <= 40) legs.unshift([x(n), y(middle)]);
         legs.push([x(last), y(bars[last].close)]);
       }
-      c.beginPath(); legs.forEach(q => c.lineTo(...q)); c.stroke();
+      c.beginPath();
+      if (/[Cc]up|Rounded/.test(p.name)) { // rim, bottom, rim: drawn as a curve through all three
+        const [[x0, y0], [x1, y1], [x2, y2]] = legs;
+        c.moveTo(x0, y0); c.bezierCurveTo(x0, y1, x0, y1, x1, y1); c.bezierCurveTo(x2, y1, x2, y1, x2, y2);
+        legs.slice(3).forEach(q => c.lineTo(...q));
+      } else legs.forEach(q => c.lineTo(...q));
+      c.stroke();
       for (const q of spots) { c.beginPath(); c.arc(...q, 3, 0, 7); c.fill(); }
       c.setLineDash([5, 4]); c.lineWidth = 1.2; // the lines price has to close beyond
       for (const d of p.either ? [1, -1] : [p.side]) { const e = p.edge[d], end = (p.done ?? i) + (p.done ? 0 : 5); c.beginPath(); const begin = p.from ?? p.points[0].i; c.moveTo(x(begin), y(edgeAt(e, begin))); c.lineTo(x(end), y(edgeAt(e, end))); c.stroke(); }
       c.setLineDash([]);
       // next to a buy or sell area its trade lines would be too much, they stay in the list
       const plan = patternPlan(p, i), end = x(i) + 8 * chart.timeScale().options().barSpacing;
-      if (plan && !z && (!p.done || i - p.done <= 10)) for (const [name, price, colour] of [['TP', plan.tp, UP], ['Entry', plan.entry, INK], ['SL', plan.sl, DOWN]]) if (y(price) !== null) {
+      if (main && plan && !z && (!p.done || i - p.done <= 10)) for (const [name, price, colour] of [['TP', plan.tp, UP], ['Entry', plan.entry, INK], ['SL', plan.sl, DOWN]]) if (y(price) !== null) {
         c.strokeStyle = colour; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(x(i), y(price)); c.lineTo(end, y(price)); c.stroke(); c.setLineDash([]);
         if (end > 0) (labels.first ??= []).push({ text: name, colour, x: x(i) + 8, y: y(price) - 4, step: (price > plan.entry ? -1 : 1) * 14 });
       }
       const top = spots.reduce((m, q) => q[1] < m[1] ? q : m);
       label(`${p.name}${side > 0 ? ' ▲' : side < 0 ? ' ▼' : ''}`, INK, top[0] - 30, top[1] - 12, -15);
+      c.globalAlpha = 1;
     }
+  };
+  const live = Object.values(a.live).filter(Boolean), old = []; // broken patterns stay, fainter, where they do not lie over each other
+  for (const p of [...a.past].reverse()) {
+    if (old.length === 4 || x(p.done) < 0) break;
+    const begin = p.points[0].i;
+    if (!live.includes(p) && x(p.done) < width && ![...live, ...old].some(q => begin < (q.done ?? i) && p.done > q.points[0].i)) old.push(p);
   }
+  for (const p of old) draw(p, false, .5);
+  for (const p of live) if (p !== a.pattern) draw(p, false, .8);
+  if (a.pattern) draw(a.pattern, true, 1);
   return [...labels.first ?? [], ...labels];
 }
 function listAction(i) {
   const a = shown.action;
   $('actionBox').hidden = !a;
   if (!a) return;
-  const up = a.signs.filter(s => s.side > 0).length, all = a.signs.length, down = all - up, p = a.pattern, last = a.breaks.at(-1), hunt = a.sweeps.at(-1), rows = [];
+  const up = a.signs.filter(s => s.side > 0).length, all = a.signs.length, down = all - up, last = a.breaks.at(-1), hunt = a.sweeps.at(-1), rows = [];
   $('actionSum').textContent = !all ? 'No clear sign now.' : up === down ? 'The signs point both ways.' : `${Math.max(up, down)} of ${all} sign${all === 1 ? ' points' : 's point'} ${up > down ? 'up' : 'down'}.`;
   if (last) rows.push([a.trend > 0 ? 'Stepping up' : 'Stepping down', a.trend, '', `${last.turn ? 'Turned' : 'Broke'} ${last.side > 0 ? 'above' : 'below'} ${money(last.price)} ${since(i - last.at)}.`]);
-  if (p) {
+  for (const p of [a.pattern, ...Object.values(a.live).filter(q => q !== a.pattern)].filter(Boolean)) {
     const edge = d => money(edgeAt(p.edge[d], i)), plan = patternPlan(p, i), kind = patternKind(p.name);
     rows.push([p.name, p.dir ?? p.side, '', p.done ? `Broke ${p.dir > 0 ? 'up' : 'down'} ${since(i - p.done)}.` : p.either ? `Still forming. Breaks above ${edge(1)} or below ${edge(-1)}.` : `Still forming. Confirmed ${p.side > 0 ? 'above' : 'below'} ${edge(p.side)}, cancelled ${p.side > 0 ? 'below' : 'above'} ${edge(-p.side)}.`]);
     rows.at(-1)[3] = `${kind && kind + '. '}${rows.at(-1)[3]}${plan ? ` Entry ${money(plan.entry)}, SL ${money(plan.sl)}, TP ${money(plan.tp)}.` : ''}`;
   }
-  const z = a.setup;
-  if (z) {
+  for (const z of a.setups) {
     const back = `closes back ${z.side > 0 ? 'above' : 'below'} it`, plan = `SL ${money(z.sl)}, target about ${money(z.level * 3 - z.sl * 2)}.`;
     rows.push([setupName(z), z.side, `${z.side > 0 ? 'Buy' : 'Sell'} area ${money(z.level)}`, z.turned ? `Price turned ${z.side > 0 ? 'up' : 'down'} from it ${since(i - z.turned)}. ${plan}` : z.hit !== undefined ? `Price is at it now. Wait until a candle ${back}. ${plan}` : `Seen early, ${since(i - z.at)}. If price comes back and a candle ${back}: ${plan}`]);
   }
@@ -474,7 +500,7 @@ const overlay = {
   attached({ requestUpdate }) { this.redraw = requestUpdate; },
   paneViews: () => [
     { zOrder: () => 'bottom', renderer: () => ({ draw: target => target.useMediaCoordinateSpace(paint) }) },
-    { zOrder: () => 'top', renderer: () => ({ draw: target => target.useMediaCoordinateSpace(s => { if (shown?.read) writeLabels(s.context, [...(showAction ? paintAction(s.context, s.mediaSize.width) : []), ...(showTrades ? tradeLabels() : []), ...(showLines ? paintLines(s.context, s.mediaSize.width) : []), ...(showDays ? paintDays(s.context, s.mediaSize.width) : [])]); paintDrawings(s.context, s.mediaSize.width); }) }) },
+    { zOrder: () => 'top', renderer: () => ({ draw: target => target.useMediaCoordinateSpace(s => { if (shown?.read) writeLabels(s.context, [...(showAction ? paintAction(s.context, s.mediaSize.width) : []), ...(showPatterns ? paintPatterns(s.context, s.mediaSize.width) : []), ...(showTrades ? tradeLabels() : []), ...(showLines ? paintLines(s.context, s.mediaSize.width) : []), ...(showDays ? paintDays(s.context, s.mediaSize.width) : [])]); paintDrawings(s.context, s.mediaSize.width); }) }) },
   ],
 };
 function placePulse() { // the glowing dot at the live price, just right of the candle so it never hides it, moved whenever the chart is drawn
@@ -1484,6 +1510,7 @@ else {
   $('toggle').onclick = () => { showLines = !showLines; $('toggle').setAttribute('aria-pressed', showLines); show(); };
   $('tradesToggle').onclick = () => { showTrades = !showTrades; $('tradesToggle').setAttribute('aria-pressed', showTrades); overlay.redraw?.(); };
   $('actionToggle').onclick = () => { showAction = !showAction; $('actionToggle').setAttribute('aria-pressed', showAction); overlay.redraw?.(); };
+  $('patternsToggle').onclick = () => { showPatterns = !showPatterns; $('patternsToggle').setAttribute('aria-pressed', showPatterns); overlay.redraw?.(); };
   $('daysToggle').onclick = () => { showDays = !showDays; $('daysToggle').setAttribute('aria-pressed', showDays); overlay.redraw?.(); };
   for (const b of document.querySelectorAll('[data-rule]')) b.onclick = () => {
     if (rule === b.dataset.rule) return;

@@ -3,7 +3,7 @@
 // Walks forward one candle at a time, so nothing here knows a later candle.
 // side is the way each sign points: 1 up, -1 down. at is the candle where it became known.
 function priceAction(bars) {
-  const REACH = 3, out = { trend: 0, breaks: [], blocks: [], gaps: [], sweeps: [], pattern: null, setups: [], events: [] };
+  const REACH = 3, out = { trend: 0, breaks: [], blocks: [], gaps: [], sweeps: [], live: {}, past: [], pattern: null, setups: [], events: [] };
   const turns = [], swing = { 1: null, '-1': null }; // newest turning point on each side that no candle has closed beyond
   const note = (at, name, side, sl) => out.events.push({ at, name, side, sl }); // sl: where the idea is wrong
   for (let i = 14; i < bars.length; i++) {
@@ -55,27 +55,26 @@ function priceAction(bars) {
     if (b.low - a.high > size * .3) out.gaps.push({ side: 1, top: b.low, bottom: a.high, from: i - 1, at: i });
     if (a.low - b.high > size * .3) out.gaps.push({ side: -1, top: a.low, bottom: b.high, from: i - 1, at: i });
 
-    // patterns
-    let p = out.pattern;
-    if (p && !p.done) {
-      const dir = [1, -1].find(d => p.edge[d] && (b.close - edgeAt(p.edge[d], i)) * d > 0);
-      if (dir && (dir === p.side || p.either)) { p.done = i; p.dir = dir; note(i, `${p.name} broke`, dir, edgeAt(p.edge[-dir], i)); }
-      else if (dir || i - p.at > (p.from ? 15 : 40)) out.pattern = null; // a flag is short
-    } else if (p && i - p.done > 10) out.pattern = null;
-    p = out.pattern;
-    const waiting = p && !p.done && p.name.startsWith('Double') && turns.at(-1).s !== p.points.at(-1).s; // an M or W on its way to the middle line is not replaced by that move
-    if (fresh && !waiting && (!p || p.done || p.at < i)) {
-      const found = findPattern(turns, size);
-      if (found && !(p && p.points.at(-1).i === found.points.at(-1).i) && [1, -1].every(d => (b.close - edgeAt(found.edge[d], i)) * d <= 0)) {
-        out.pattern = { ...found, at: i };
-        if (found.side) note(i, `${found.name} forming`, found.side);
+    // patterns: one of each family can be live at a time, those that broke stay in past
+    const wide = fresh && steps(turns.slice(-40), size * 2.5), find = f => f(turns, size, bars) ?? f(wide, size * 1.5, bars); // small swings first, then only the big ones
+    for (const family in FAMILIES) {
+      let p = out.live[family];
+      if (p && !p.done) {
+        const dir = [1, -1].find(d => p.edge[d] && (b.close - edgeAt(p.edge[d], i)) * d > 0);
+        if (dir && (dir === p.side || p.either)) { p.done = i; p.dir = dir; out.past.push(p); note(i, `${p.name} broke`, dir, edgeAt(p.edge[-dir], i)); }
+        else if (dir || i - p.at > (p.from ? 15 : 40)) p = null; // a flag is short
+      } else if (p && i - p.done > 10) p = null;
+      const waiting = p && !p.done && family === 'tops' && turns.at(-1).s !== p.points.at(-1).s; // a W on its way to the middle line is not replaced by that move
+      const found = family === 'flag' ? !p && findFlag(bars, i, size) : fresh && !waiting && (!p || p.done || p.at < i) && find(FAMILIES[family]);
+      if (found && (family === 'flag' || !(p && p.points.at(-1).i === found.points.at(-1).i) && !out.past.some(q => q.name === found.name && q.points.at(-1).i === found.points.at(-1).i)
+        && [1, -1].every(d => (b.close - edgeAt(found.edge[d], i)) * d <= 0))) {
+        p = { ...found, at: i };
+        note(i, `${found.name} forming`, found.side);
       }
-    }
-    if (!out.pattern) { // a flag has no turning points yet, so it is looked for on every candle
-      const flag = findFlag(bars, i, size);
-      if (flag) { out.pattern = { ...flag, at: i }; note(i, `${flag.name} forming`, flag.side); }
+      out.live[family] = p ?? null;
     }
   }
+  out.pattern = Object.values(out.live).filter(Boolean).sort((x, y) => (y.done ?? y.at) - (x.done ?? x.at))[0] ?? null; // the newest
   const last = bars.slice(-14), size = last.reduce((s, x) => s + x.high - x.low, 0) / last.length;
   out.turns = turns;
   out.levels = { 1: swing[1], '-1': swing[-1], sl: s => (turns.findLast(t => t.s === -s)?.p ?? NaN) - s * size * .1 }; // what a close must pass for the next break
@@ -104,7 +103,17 @@ function followAction(bars, sameDay) {
 
 // An edge is a line through a point: { i, p, slope }. A close beyond it ends the pattern.
 const edgeAt = (e, i) => e.p + e.slope * (i - e.i);
-function findPattern(turns, size) {
+const FAMILIES = { tops: findTops, cup: (t, size, bars) => findCup(t, size, true, bars) ?? findCup(t, size, false, bars), triangle: findTriangle, flag: findFlag };
+function steps(turns, least) { // turning points without the moves smaller than least
+  const out = [];
+  for (const t of turns) {
+    const last = out.at(-1);
+    if (!last || last.s !== t.s && Math.abs(t.p - last.p) >= least) out.push(t);
+    else if (last.s === t.s && (t.p - last.p) * t.s > 0) out[out.length - 1] = t;
+  }
+  return out;
+}
+function findTops(turns, size) {
   const [e, d, c, b, a] = turns.slice(-5).reverse(); // e is the newest
   if (!c) return null;
   const s = e.s, flat = p => ({ i: e.i, p, slope: 0 }), near = (x, y, k) => Math.abs(x.p - y.p) <= size * k, tops = s > 0;
@@ -118,22 +127,27 @@ function findPattern(turns, size) {
   // the second top or bottom is often a little beyond or short of the first, that still counts when the pattern is clearly taller than the difference
   if (near(c, e, 1.75) && Math.abs(c.p - e.p) <= Math.abs((up(e) > up(c) ? e.p : c.p) - d.p) * .4 && e.i - c.i >= 8 && Math.min(up(c), up(e)) - up(d) >= size * 2)
     return { name: tops ? 'Double top (M)' : 'Double bottom (W)', side: -s, points: [c, d, e], edge: { [s]: flat(s * Math.max(up(c), up(e))), [-s]: flat(d.p) } };
-  const cup = findCup(turns, size, true) ?? findCup(turns, size, false);
-  if (cup) return cup;
+  return null;
+}
+function findTriangle(turns, size) {
+  const [e, d, c, b] = turns.slice(-4).reverse();
   if (!b) return null;
+  const tops = e.s > 0;
   const [h1, h2, l1, l2] = tops ? [c, e, b, d] : [b, d, c, e], rise = h2.p - h1.p, lift = l2.p - l1.p, small = size * .5;
   const line = (x, y) => ({ i: x.i, p: x.p, slope: (y.p - x.p) / (y.i - x.i) });
   if (e.i - b.i >= 10 && h1.p - l1.p >= size * 1.5 && rise > small && lift < -small)
     return { name: 'Widening triangle', side: 0, either: true, points: [b, c, d, e], edge: { 1: line(h1, h2), '-1': line(l1, l2) } };
   if (e.i - b.i < 10 || h1.p - l1.p < size * 2.5 || lift - rise < size * .8) return null; // must get narrower
-  const before = turns.slice(-6, -4).map(t => t.p), fell = Math.max(...before) > Math.max(h1.p, h2.p) + size, rose = Math.min(...before) < Math.min(l1.p, l2.p) - size;
+  const before = turns.slice(-6, -4).map(t => t.p); // empty right at the start, then neither fell nor rose
+  const fell = Math.max(...before) > Math.max(h1.p, h2.p) + size, rose = Math.min(...before) < Math.min(l1.p, l2.p) - size;
   const [name, side] = Math.abs(rise) <= small ? ['Ascending triangle', 1] : Math.abs(lift) <= small ? ['Descending triangle', -1]
     : rise < 0 && lift > 0 ? ['Symmetrical triangle', 0] : rise > 0 ? [fell ? 'Bearish wedge' : 'Rising wedge', -1] : [rose ? 'Bullish wedge' : 'Falling wedge', 1]; // the same wedge, resting inside a move or ending one
   return { name, side, either: true, points: [b, c, d, e], edge: { 1: line(h1, h2), '-1': line(l1, l2) } };
 }
 
 // Rounded bottom: price returns slowly to an old top. With a small dip after it, it is a cup and handle. Tops are the same upside down.
-function findCup(turns, size, handle) {
+function findCup(turns, size, handle, bars) {
+  if (turns.length < 3) return null;
   const e = turns.at(-1), d = handle ? turns.at(-2) : e, s = d.s, up = x => x.p * s; // e: the handle's end, d: the right rim
   const from = turns.findLastIndex(t => t.s === s && d.i - t.i >= 20 && Math.abs(t.p - d.p) <= size), rim = turns[from];
   if (!rim || d.i - rim.i > 150) return null;
@@ -142,6 +156,8 @@ function findCup(turns, size, handle) {
   const depth = Math.min(up(rim), up(d)) - up(low), part = (low.i - rim.i) / (d.i - rim.i), dip = (up(d) - up(e)) / depth;
   if (depth < size * 4 || part < .25 || part > .75) return null; // the bottom has to be near the middle
   if (handle ? dip < .1 || dip > .5 || e.i - d.i > (d.i - rim.i) / 2 : between.length < 3 || d.i - rim.i < 30) return null;
+  // round: price spends most of the time in the far half. A straight drop and rise would spend 50% there
+  if (bars && bars.slice(rim.i, d.i + 1).filter(b => b.close * s < up(low) + depth / 2).length < (d.i - rim.i) * .6) return null;
   const flat = p => ({ i: e.i, p, slope: 0 });
   return { name: handle ? (s > 0 ? 'Cup and handle' : 'Inverted cup and handle') : s > 0 ? 'Rounded bottom' : 'Rounded top', side: s, points: handle ? [rim, low, d, e] : [rim, low, d], edge: { [s]: flat(s * Math.max(up(rim), up(d))), [-s]: flat(low.p + (d.p - low.p) / 2) } };
 }
@@ -183,7 +199,7 @@ function actionSigns(a, i, close) {
 
 // Self-check: open live.html#test and look at the console.
 if (location.hash === '#test') {
-  const shape = (...list) => findPattern(list.map(([i, p], n) => ({ i, p, s: (n % 2 ? -1 : 1) * (list[0][1] > list[1][1] ? 1 : -1) })), 1)?.name;
+  const shape = (...list) => { const t = list.map(([i, p], n) => ({ i, p, s: (n % 2 ? -1 : 1) * (list[0][1] > list[1][1] ? 1 : -1) })); return (findTops(t, 1) ?? FAMILIES.cup(t, 1) ?? findTriangle(t, 1))?.name; };
   const got = [shape([0, 110], [10, 105], [20, 110], [30, 105.8], [40, 110.2]), shape([0, 105], [10, 110], [20, 105.2], [30, 110.1]), shape([0, 104], [10, 106], [20, 102], [30, 108]),
     shape([0, 110], [6, 106], [12, 108], [20, 103], [28, 107], [34, 104.5], [40, 110]), shape([0, 110], [6, 106], [12, 108], [20, 103], [28, 107], [34, 104.5], [40, 110], [46, 108])].join();
   console.assert(got === 'Triple top,Rectangle,Widening triangle,Rounded bottom,Cup and handle', 'pattern shapes', got);
