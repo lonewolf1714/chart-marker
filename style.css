@@ -91,4 +91,5 @@ button:disabled { opacity: .5; cursor: default; }
 #looks svg { width: 40px; height: 27px; flex: none; fill: currentColor; fill-rule: evenodd; opacity: .8; }
 @media (max-width: 860px) { #looks .layout { display: none; } } /* too narrow for the layouts to differ */
 @media (max-width: 700px) { body { padding: 10px 12px 20px; } .card, .hero { padding: 14px; } .top { flex-wrap: wrap; gap: 4px 12px; } #warn { order: 3; width: 100%; } #thisYear { display: none; } }
+@media (max-width: 600px) { body { padding-bottom: 76px; } [data-menu=top] #tabs { position: fixed; inset: auto 0 0; z-index: 10; gap: 0; margin: 0; padding: 5px 6px calc(5px + env(safe-area-inset-bottom)); border-radius: 0; background: var(--card); border-top: 1px solid var(--line); } [data-menu=top] #tabs a { flex: 1; flex-direction: column; gap: 3px; min-width: 0; padding: 6px 2px; font-size: .68rem; backdrop-filter: none; border: 0; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

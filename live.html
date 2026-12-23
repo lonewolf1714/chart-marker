@@ -30,6 +30,7 @@
   #sign { font-size: 2.4rem; line-height: 1.1; display: block; } #sign[data-kind=long], #signLevels [data-way=up] dt { color: var(--up); } #sign[data-kind=short], #signLevels [data-way=down] dt { color: var(--down); } #signLevels dt { font-weight: 600; } #signLevels dt::before { display: none; } #signNote { margin: 8px 0 0; }
   /* full screen */
   #desk.big { position: fixed; inset: 0; z-index: 20; background: var(--back); padding: 12px 16px; overflow: auto; } #desk.big #chartCard { display: flex; flex-direction: column; } #desk.big #stage { flex: 1; min-height: 0; } #desk.big #chart { height: 100%; } body:has(#desk.big) { overflow: hidden; }
+  #desk.big #watch { display: flex; flex: none; gap: 6px; margin: 0 0 10px; padding: 0; overflow-x: auto; scrollbar-width: none; background: none; box-shadow: none; } #desk.big #watch button { flex: 1 0 auto; width: auto; } #desk.big #watch svg { display: none; }
   #call { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 30px; padding: 24px; margin-top: 16px; }
   #call > div:first-child > * + * { margin-top: 11px; }
   #verdict, #paperMoney, #sign, #optSide, .meter strong { font-family: var(--wide); }
@@ -96,11 +97,16 @@
     :is([data-layout=rail], [data-layout=trade]) #options { margin: 0; } :is([data-layout=rail], [data-layout=trade]) #chart { height: max(460px, calc(100vh - 340px)); } :is([data-layout=rail], [data-layout=trade]) .oi { min-width: 84px; } :is([data-layout=rail], [data-layout=trade]) #options :is(th, td) { padding-inline: 7px; } }
   @media (min-width: 861px) and (max-width: 1800px) { :is([data-layout=rail], [data-layout=trade]) #closing { display: none; } :is([data-layout=rail], [data-layout=trade]) :is(#tools, #tfs) { gap: 3px; } :is([data-layout=rail], [data-layout=trade]) #tools button { padding: 5px 6px; gap: 4px; } :is([data-layout=rail], [data-layout=trade]) #tfs button { padding: 5px 7px; } :is([data-layout=rail], [data-layout=trade]) #panel > div { padding: 9px 8px; } } /* the chart's price tag shows the same countdown */
   @media (max-width: 860px) { /* no room beside the chart: tiles above it, the sign below */
-    #desk { grid-template-columns: minmax(0, 1fr); gap: 10px; } #panel { display: contents; } #panel > div { padding: 10px 12px; } #chartCard { order: 2; } #boxView { order: 3; } #dials { order: 4; grid-template-columns: 1fr 1fr; gap: 10px; } #panel .label { display: none; }
+    #desk { grid-template-columns: minmax(0, 1fr); gap: 10px; } #panel { display: contents; } #panel > div { padding: 10px 12px; } #chartCard { order: 2; } #panel > div + div { order: 3; } #boxView { order: 4; } #dials { order: 5; grid-template-columns: 1fr 1fr; gap: 10px; } #panel .label { display: none; }
     #tfs { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; } #tfs button { height: auto; align-items: center; text-align: center; padding: 7px 4px; } #tfs svg { display: none; } #closing { margin-top: 4px; }
     #tools { display: flex; overflow-x: auto; padding: 5px; scrollbar-width: none; } #tools button { flex: none; }
-    #desk.big { grid-template-rows: auto auto minmax(0, 1fr); } #desk.big #boxView { display: none; } }
-  @media (max-width: 600px) { #bar .row { gap: 4px; } #bar button, #bar .pill { padding: 4px 7px; font-size: .82rem; white-space: nowrap; } #eventList li, #side { grid-template-columns: minmax(0, 1fr); } #call { padding: 16px; } #verdict { font-size: 3rem; } .meter canvas { width: 130px; height: 72px; } .meter strong { font-size: 1.25rem; } #ohlc { font-size: .72rem; } [data-menu] #chart { height: 62vh; } }
+    #desk.big { grid-template-rows: auto minmax(0, 1fr) auto; } #desk.big #boxView { display: none; } }
+  @media (max-width: 600px) { #bar .row { gap: 4px; } #bar button, #bar .pill { padding: 4px 7px; font-size: .82rem; white-space: nowrap; } #eventList li, #side { grid-template-columns: minmax(0, 1fr); } #call { padding: 16px; } #verdict { font-size: 3rem; } .meter canvas { width: 130px; height: 72px; } .meter strong { font-size: 1.25rem; } #ohlc { font-size: .72rem; } [data-menu] #chart { height: max(340px, calc(100svh - 330px)); }
+    /* like an app: pages at the bottom, one slim row each for market and candle size, then the chart */
+    body { padding-bottom: 76px; } .app { gap: 8px; } #warn:not(.on) { font-size: .8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    [data-menu=top] aside:has(#watch) { padding: 5px; } [data-menu=top] #watch { padding: 0; box-shadow: none; } #watch button { padding: 5px 11px; }
+    #desk { gap: 8px; } #panel > div { padding: 5px; } #panel #closing, #panel #progress { display: none; } #tfs button { padding: 5px 4px; }
+    #chartCard { padding: 8px; } #bar, #bar .row { flex-wrap: nowrap; } #bar { overflow-x: auto; scrollbar-width: none; } #bar button, #bar .pill { flex: none; } #stage { margin-top: 8px; padding: 2px; } #desk.big { padding: 8px; } #full { order: -1; } #boxView, #desk.big #hint { display: none; } }
 </style>
 </head>
 <body>
@@ -925,7 +931,7 @@ function show() {
   const key = JSON.stringify(levels);
   if (key !== lineKey) {
     lines.forEach(l => series.removePriceLine(l));
-    lines = levels.map(([price, color, title]) => series.createPriceLine({ price, color, title, lineWidth: 1, axisLabelVisible: true }));
+    lines = levels.map(([price, color, title]) => series.createPriceLine({ price, color, title: innerWidth < 600 ? title.replace(/ above| below|Stop loss \(|\)$| \(2x risk/g, '') : title, lineWidth: 1, axisLabelVisible: true }));
     $('levels').replaceChildren(...levels.map(([price, color, title]) => {
       const row = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
       row.style.borderColor = color; dt.textContent = title; dd.textContent = money(price);
@@ -1010,7 +1016,7 @@ const step = by => bars.length && !$('work').hidden && pick(shown.i + by);
 function fit(gently) { // show the candles around the current call at full height
   const i = picked === null ? bars.length : shown.i, back = innerWidth < 600 ? 45 : 90;
   series.priceScale().applyOptions({ autoScale: true }); // dragging the price axis turns this off
-  const view = { from: i - back, to: i + (picked === null ? 14 : 25) };
+  const view = { from: i - back, to: i + (picked !== null ? 25 : innerWidth < 600 ? 8 : 14) };
   if (gently) slide(view); else { sliding++; chart.timeScale().setVisibleLogicalRange(view); }
 }
 let zoom = null; // the part of the chart in view when its tab was left; a hidden chart has no width to keep it
@@ -1110,7 +1116,7 @@ for (const [id, name] of Object.entries(MARKETS)) {
   const b = document.createElement('button');
   b.dataset.market = id;
   b.innerHTML = `<b>${name}</b><span class="p">...</span><svg viewBox="0 0 46 24" aria-hidden="true"><polyline/></svg>`;
-  b.onclick = () => { market = id; worldMood = ''; start(); loadNews(); };
+  b.onclick = () => { market = id; worldMood = ''; start(); loadNews(); b.scrollIntoView({ inline: 'center', block: 'nearest' }); };
   $('watch').append(b);
 }
 const TFICON = { '5m': 'M10 5v10M8 8h4v4H8z', '15m': 'M6 5v10M4 8h4v4H4zM14 3v11M12 6h4v5h-4z', '1h': 'M10 3a7 7 0 1 0 .01 0M10 6v4l3 2', '1d': 'M10 7a3 3 0 1 0 .01 0M10 2v2M10 16v2M2 10h2M16 10h2' };
@@ -1334,7 +1340,7 @@ else {
   });
   series = chart.addCustomSeries(softCandles, {
     autoscaleInfoProvider: original => { // keep the marked lines in view
-      const newest = showTrades && shown?.trades.at(-1), inView = newest && !newest.why && tradeEnd(newest) > (chart.timeScale().getVisibleLogicalRange()?.from ?? Infinity);
+      const newest = showTrades && shown?.trades.at(-1), inView = newest && !newest.why && (newest.result === 'open' || innerWidth >= 600) && tradeEnd(newest) > (chart.timeScale().getVisibleLogicalRange()?.from ?? Infinity);
       const info = original(), marks = [...(inView ? [newest.sl, targetOf(newest)] : []), ...lines.map(l => l.options().price), ...(showLines && shown ? shown.lines.filter(l => l.distance <= 2).map(l => l.price) : [])];
       if (info?.priceRange && marks.length) {
         info.priceRange.minValue = Math.min(info.priceRange.minValue, ...marks);
@@ -1375,6 +1381,7 @@ else {
   // the chart fills the page by itself, and the whole screen too where the browser allows it (iPhones do not)
   const setBig = on => {
     $('desk').classList.toggle('big', on);
+    if (on) $('chartCard').prepend($('watch')); else document.querySelector('aside .mark').before($('watch')); // the markets stay in reach
     $('full').textContent = on ? 'Exit full screen' : 'Full screen';
     if (on) $('desk').requestFullscreen?.().catch(() => {});
     else if (document.fullscreenElement) document.exitFullscreen();

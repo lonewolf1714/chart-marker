@@ -2,3 +2,5 @@ upstox-key.txt
 *key*.txt
 old */
 __pycache__/
+android/
+*.apk
