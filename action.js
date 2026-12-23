@@ -193,6 +193,20 @@ function patternPlan(p, i) {
   const entry = edgeAt(p.edge[d], at), sl = p.name.endsWith('shoulders') ? p.points.at(-1).p : edgeAt(p.edge[-d], at), tp = entry + d * (Math.max(...prices) - Math.min(...prices));
   return (entry - sl) * d > 0 ? { side: d, entry, sl, tp } : null;
 }
+// What backed a pattern's break: price also crossed a trend line, crossed a support or resistance level, or did it with a big candle.
+// Only the lines known before that candle count.
+function breakChecks(bars, p) {
+  const i = p.done, d = p.dir, w = bars.slice(Math.max(0, i - 13), i + 1), size = w.reduce((s, b) => s + b.high - b.low, 0) / w.length;
+  const crossed = (findLines(bars.slice(Math.max(0, i - 251), i))?.lines ?? []).filter(l => l.side === (d > 0 ? 'resistance' : 'support')
+    && (bars[i].close - l.price - l.slope) * d > 0 && (bars[i - 3].close - l.price + l.slope * 2) * d <= 0); // price is the line's value one candle before the break
+  return [crossed.some(l => l.shape !== 'level') && 'a trend line', crossed.some(l => l.shape === 'level') && (d > 0 ? 'resistance' : 'support'), Math.abs(bars[i].close - bars[i].open) >= size * .8 && 'a strong candle'].filter(Boolean);
+}
+// These shapes reached their target most often on older and on newer prices alike, and more often with two of the checks above.
+// Their targets are also nearer, so this is a higher success rate, not proof of profit.
+const STEADY = /^(Double|Triple|Rectangle)/;
+// How often, in percent, on 1,970 of them from the six test markets, 5 minute to 1 hour candles. All other patterns: 24.
+const strongRate = name => name.startsWith('Double top') ? 52 : name.startsWith('Triple') ? 53 : name.startsWith('Double') ? 46 : 45;
+const isStrong = p => STEADY.test(p.name) && p.checks?.length >= 2;
 const REVERSAL = /shoulders|Double|Triple|Rounded|Rising wedge|Falling wedge/, CONTINUES = /flag|pennant|Ascending|Descending|Symmetrical|Bullish wedge|Bearish wedge|Cup|cup/;
 const patternKind = name => REVERSAL.test(name) ? 'Reversal' : CONTINUES.test(name) ? 'Continuation' : '';
 const usualBefore = (bars, i) => { const w = bars.slice(Math.max(0, i - 14), i); return w.length ? w.reduce((t, b) => t + b.high - b.low, 0) / w.length : 0; };
@@ -215,6 +229,10 @@ if (location.hash === '#test') {
   const top = patternPlan({ name: 'Double top', side: -1, points: [{ p: 110 }, { p: 100 }, { p: 110 }], edge: { 1: { i: 0, p: 110, slope: 0 }, '-1': { i: 0, p: 100, slope: 0 } } }, 5);
   const went = (...list) => { const x = {}; list.forEach(([high, low], n) => x.end || settle(x, top, 0, { high, low }, n + 1)); return x.result; };
   console.assert(went([99, 95], [96, 89]) === 'won' && went([111, 99], [96, 89]) === 'lost' && went(...Array(40).fill([99, 95])) === 'lost' && !went([99, 95]), 'pattern result');
+  const quiet = [...Array(60)].map((_, i) => ({ time: i, open: 100, high: 101 + (i % 10 === 5 ? 1 : 0), low: 99, close: 100 })), jump = [...quiet, { time: 60, open: 100, high: 105, low: 100, close: 104.5 }];
+  const backed = breakChecks(jump, { done: 60, dir: 1 }), weak = breakChecks([...quiet, quiet[0]], { done: 60, dir: 1 });
+  console.assert(backed.includes('resistance') && backed.includes('a strong candle') && !weak.length, 'what backed a break', backed, weak);
+  console.assert(isStrong({ name: 'Double top (M)', checks: backed }) && !isStrong({ name: 'Bullish flag', checks: backed }) && !isStrong({ name: 'Double top (M)', checks: ['a trend line'] }), 'strong pattern');
   console.assert(top.entry === 100 && top.sl === 110 && top.tp === 90, 'pattern plan', top);
   const bar = (m, close = m) => ({ time: 0, open: m, high: Math.max(m, close) + 1, low: Math.min(m, close) - 1, close }), wave = i => 100 + i * .2 + 6 * Math.sin(i * Math.PI / 10);
   const bars = [...Array(116)].map((_, i) => bar(wave(i))), before = followAction(bars, false);

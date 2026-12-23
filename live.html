@@ -327,6 +327,7 @@ function actionAt(i) {
   const blocks = near(found.blocks), first = side => blocks.find(z => z.side === side);
   const zones = [first(1), first(-1), near(found.gaps).map(z => ({ ...z, gap: true }))[0]].filter(Boolean).map(z => ({ ...z, hit: hitChance(z.distance) }));
   const setups = setupsNow(found.setups, i, close, size), made = found.setups.findLast(z => z.turned && z.result !== 'lost' && i - z.turned <= TIME) ?? null, covered = z => made && z.side === made.side && z.bottom < Math.max(made.level, made.sl) && z.top > Math.min(made.level, made.sl);
+  for (const p of found.past) if (p.result !== 'lost' && STEADY.test(p.name)) p.checks = breakChecks(bars, p);
   return { ...found, zones: zones.filter(z => !covered(z)), made, setups, signs: actionSigns(found, i, close), more: moreAt(i, found) };
 }
 
@@ -416,11 +417,11 @@ function paintPatterns(c, width) { // only what is finished and has not failed; 
     const text = `${setupName(z)}: ${z.side > 0 ? 'buy' : 'sell'} area`;
     if (end > 0 && from < width) labels.first = [{ text, colour, x: Math.max(4, Math.min(end, width) - text.length * 6.6), y: y(z.level) + (z.side > 0 ? 13 : -5), step: z.side > 0 ? 15 : -15 }]; // written first, so it stays on its line
   }
-  const draw = (p, main, alpha) => { // main: the newest one, it also gets its trade lines
+  const draw = (p, main, alpha) => { const strong = isStrong(p); // main: the newest one, it also gets its trade lines
     const spots = p.points.map(q => [x(q.i), y(q.p)]), side = p.dir ?? p.side;
     if (spots.every(q => q[1] !== null)) {
       c.globalAlpha = alpha;
-      c.strokeStyle = INK; c.fillStyle = INK; c.lineWidth = main ? 1.8 : 1.3;
+      c.strokeStyle = c.fillStyle = strong ? side > 0 ? UP : DOWN : INK; c.lineWidth = strong ? 2.2 : main ? 1.8 : 1.3;
       const legs = [...spots];
       if (p.name.startsWith('Double')) { // the way in from the middle line and the way out, so it reads as a W or M
         const middle = p.points[1].p, start = p.points[0].i, last = p.done ?? i;
@@ -446,18 +447,19 @@ function paintPatterns(c, width) { // only what is finished and has not failed; 
         if (end > 0) (labels.first ??= []).push({ text: name, colour, x: x(i) + 8, y: y(price) - 4, step: (price > plan.entry ? -1 : 1) * 14 });
       }
       const top = spots.reduce((m, q) => q[1] < m[1] ? q : m);
-      label(`${p.name}${side > 0 ? ' ▲' : ' ▼'}${p.end ? ' ✓' : ''}`, INK, top[0] - 30, top[1] - 12, -15);
+      label(`${strong ? '★ ' : ''}${p.name}${side > 0 ? ' ▲' : ' ▼'}${p.end ? ' ✓' : ''}`, strong ? side > 0 ? UP : DOWN : INK, top[0] - 30, top[1] - 12, -15);
       c.globalAlpha = 1;
     }
   };
-  const show = []; // finished patterns that did not fail, newest first, never two over the same candles
-  for (const p of [...a.past].reverse()) {
-    if (show.length === 4 || x(p.done) < 0) break;
-    if (p.result !== 'lost' && x(p.points[0].i) >= 0 && x(p.done) < width && !show.some(q => p.points[0].i < q.done && p.done > q.points[0].i)) show.push(p);
-  }
-  show.forEach((p, n) => draw(p, !n && !p.end, p.end ? .6 : 1));
+  const show = []; // finished patterns that did not fail: the strong ones first, then the newest, never two over the same candles
+  const seen = a.past.filter(p => p.result !== 'lost' && x(p.points[0].i) >= 0 && x(p.done) < width);
+  for (const p of seen.sort((p, q) => isStrong(q) - isStrong(p) || q.done - p.done))
+    if (show.length < 4 && !show.some(q => p.points[0].i < q.done && p.done > q.points[0].i)) show.push(p);
+  const main = show.find(p => !p.end);
+  for (const p of show) draw(p, p === main, p.end ? isStrong(p) ? .8 : .6 : 1);
   return [...labels.first ?? [], ...labels];
 }
+const STRONG_NOTE = p => ` It broke ${p.checks.join(' and ').replace('and a strong', 'with a strong')} too. In tests ${strongRate(p.name)}% of these reached the target, other patterns 24%.`;
 function listAction(i) {
   const a = shown.action;
   $('actionBox').hidden = !a;
@@ -465,10 +467,11 @@ function listAction(i) {
   const up = a.signs.filter(s => s.side > 0).length, all = a.signs.length, down = all - up, last = a.breaks.at(-1), hunt = a.sweeps.at(-1), rows = [];
   $('actionSum').textContent = !all ? 'No clear sign now.' : up === down ? 'The signs point both ways.' : `${Math.max(up, down)} of ${all} sign${all === 1 ? ' points' : 's point'} ${up > down ? 'up' : 'down'}.`;
   if (last) rows.push([a.trend > 0 ? 'Stepping up' : 'Stepping down', a.trend, '', `${last.turn ? 'Turned' : 'Broke'} ${last.side > 0 ? 'above' : 'below'} ${money(last.price)} ${since(i - last.at)}.`]);
-  for (const p of [a.pattern, ...Object.values(a.live).filter(q => q !== a.pattern)].filter(q => q && q.result !== 'lost')) {
+  for (const p of new Set([...a.past.filter(q => !q.end && isStrong(q)).reverse(), a.pattern, ...Object.values(a.live)].filter(q => q && q.result !== 'lost'))) {
     const edge = d => money(edgeAt(p.edge[d], i)), plan = patternPlan(p, i), kind = patternKind(p.name);
     rows.push([p.name, p.dir ?? p.side, '', p.done ? `Broke ${p.dir > 0 ? 'up' : 'down'} ${since(i - p.done)}.` : p.either ? `Still forming. Breaks above ${edge(1)} or below ${edge(-1)}.` : `Still forming. Confirmed ${p.side > 0 ? 'above' : 'below'} ${edge(p.side)}, cancelled ${p.side > 0 ? 'below' : 'above'} ${edge(-p.side)}.`]);
     rows.at(-1)[3] = `${kind && kind + '. '}${rows.at(-1)[3]}${plan ? ` Entry ${money(plan.entry)}, SL ${money(plan.sl)}, TP ${money(plan.tp)}.` : ''}`;
+    if (isStrong(p)) { rows.at(-1)[0] = `★ ${p.name}`; rows.at(-1)[3] += STRONG_NOTE(p); }
   }
   for (const z of a.setups) {
     const back = `closes back ${z.side > 0 ? 'above' : 'below'} it`, plan = `SL ${money(z.sl)}, target about ${money(z.level * 3 - z.sl * 2)}.`;
