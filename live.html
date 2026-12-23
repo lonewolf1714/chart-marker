@@ -363,7 +363,7 @@ function paintAction(c, width) { // structure breaks, stop hunts and the pattern
   if (!a) return labels;
   const x = n => chart.timeScale().logicalToCoordinate(n), y = p => series.priceToCoordinate(p);
   const label = (text, colour, px, py, step) => { if (px > -60 && px < width) labels.push({ text, colour, x: Math.min(Math.max(px, 4), width - 150), y: py, step }); };
-  for (const z of a.zones) if (y(z.top) !== null) label(ACTION_NAME(z), z.side > 0 ? UP : DOWN, x(z.from) + 4, z.side > 0 ? y(z.bottom) + 14 : y(z.top) - 5, z.side > 0 ? 15 : -15);
+  for (const z of a.zones) if (y(z.top) !== null) label(ACTION_NAME(z), z.gap ? PURPLE : z.side > 0 ? UP : DOWN, x(z.from) + 4, z.side > 0 ? y(z.bottom) + 14 : y(z.top) - 5, z.side > 0 ? 15 : -15);
   c.lineWidth = 1.2; c.lineJoin = 'round';
   for (const b of a.breaks.slice(-2)) { // from the turning point to the candle that closed beyond it
     if (y(b.price) === null) continue;
@@ -465,7 +465,7 @@ function paint({ context: c, mediaSize }) {
   };
   if (showAction) for (const z of shown.action?.zones ?? []) { // strong zones, and gaps with a dashed edge
     if (z.gap) c.setLineDash([3, 3]);
-    box(Math.max(z.from, 0), i + 10.5, z.top, z.bottom, z.side > 0 ? UP : DOWN);
+    box(Math.max(z.from, 0), i + 10.5, z.top, z.bottom, z.gap ? PURPLE : z.side > 0 ? UP : DOWN);
     c.setLineDash([]);
   }
   if (read.top === undefined || read.stops) return paintTrade(c, mediaSize, x, y, box); // price action has levels, not a box
@@ -526,7 +526,7 @@ function paintLines(c, width) {
     const end = shown.i + 20, at = n => series.priceToCoordinate(l.price + l.slope * (n - shown.i));
     const x0 = x(l.from), x1 = x(shown.i) + 20 * gap, y0 = at(l.from), y1 = at(end);
     if (y0 === null || y1 === null) continue;
-    c.strokeStyle = c.fillStyle = l.side === 'support' ? UP : DOWN;
+    c.strokeStyle = c.fillStyle = l.shape !== 'level' ? BLUE : l.side === 'support' ? UP : DOWN;
     c.lineWidth = 1.2; c.setLineDash(l.shape === 'trend' ? [8, 4] : []);
     c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
     for (const n of l.hits ?? []) { c.beginPath(); c.arc(x(n), at(n), 3, 0, 7); c.fill(); } // where candles touched a channel edge
