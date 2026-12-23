@@ -5,6 +5,7 @@
 function watchSetups(list, turns, bars, i, size) {
   const b = bars[i];
   for (const z of list) { // follow the levels already known
+    if (z.turned && !z.end) settle(z, { side: z.side, sl: z.sl, tp: z.level * 3 - z.sl * 2 }, z.turned, b, i);
     if (z.over) continue;
     const s = -z.side, tip = s > 0 ? b.high : -b.low;
     if (z.hit === undefined) {

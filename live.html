@@ -326,8 +326,8 @@ function actionAt(i) {
   const near = list => list.map(z => ({ ...z, distance: Math.max(0, z.bottom - close, close - z.top) / size })).filter(z => z.distance <= 6).sort((a, b) => a.distance - b.distance);
   const blocks = near(found.blocks), first = side => blocks.find(z => z.side === side);
   const zones = [first(1), first(-1), near(found.gaps).map(z => ({ ...z, gap: true }))[0]].filter(Boolean).map(z => ({ ...z, hit: hitChance(z.distance) }));
-  const setups = setupsNow(found.setups, i, close, size), setup = setups[0], covered = z => setup && z.side === setup.side && z.bottom < Math.max(setup.level, setup.sl) && z.top > Math.min(setup.level, setup.sl);
-  return { ...found, zones: zones.filter(z => !covered(z)), setup, setups, signs: actionSigns(found, i, close), more: moreAt(i, found) };
+  const setups = setupsNow(found.setups, i, close, size), made = found.setups.findLast(z => z.turned && z.result !== 'lost' && i - z.turned <= TIME) ?? null, covered = z => made && z.side === made.side && z.bottom < Math.max(made.level, made.sl) && z.top > Math.min(made.level, made.sl);
+  return { ...found, zones: zones.filter(z => !covered(z)), made, setups, signs: actionSigns(found, i, close), more: moreAt(i, found) };
 }
 
 // ---- yesterday, the first 15 minutes, the bigger chart and volume ----
@@ -404,23 +404,19 @@ function paintAction(c, width) { // structure breaks and stop hunts; the zones a
   }
   return labels;
 }
-function paintPatterns(c, width) { // the sheet setups, the patterns forming now and the newest broken ones
+function paintPatterns(c, width) { // only what is finished and has not failed; what is still forming is in the list
   const a = shown.action, labels = [], i = shown.i, label = labelInto(labels, width);
   if (!a) return labels;
   c.lineWidth = 1.2; c.lineJoin = 'round'; c.setLineDash([]);
-  a.setups.forEach((z, n) => { // from where price left the level to a little past now; only the first one gets its area filled
-    if (y(z.level) === null || y(z.sl) === null) return;
+  const z = a.made;
+  if (z && y(z.level) !== null && y(z.sl) !== null) { // from where price left the level to a little past now
     const from = x(z.at), end = x(i) + 8 * chart.timeScale().options().barSpacing, colour = z.side > 0 ? UP : DOWN;
-    if (!n) { c.globalAlpha = .16; c.fillStyle = colour; c.fillRect(from, Math.min(y(z.level), y(z.sl)), end - from, Math.abs(y(z.level) - y(z.sl))); c.globalAlpha = 1; }
+    c.globalAlpha = .16; c.fillStyle = colour; c.fillRect(from, Math.min(y(z.level), y(z.sl)), end - from, Math.abs(y(z.level) - y(z.sl))); c.globalAlpha = 1;
     c.strokeStyle = colour; c.beginPath(); c.moveTo(from, y(z.level)); c.lineTo(end, y(z.level)); c.stroke();
-    if (!n) { // the swings that made it
-      const start = Math.min(...z.points.map(q => q.i));
-      c.globalAlpha = .55; c.beginPath(); a.turns.filter(q => q.i >= start && q.i <= z.at && y(q.p) !== null).forEach(q => c.lineTo(x(q.i), y(q.p))); c.stroke(); c.globalAlpha = 1;
-    }
     const text = `${setupName(z)}: ${z.side > 0 ? 'buy' : 'sell'} area`;
-    if (end > 0 && from < width) (labels.first ??= []).push({ text, colour, x: Math.max(4, Math.min(end, width) - text.length * 6.6), y: y(z.level) + (z.side > 0 ? 13 : -5), step: z.side > 0 ? 15 : -15 }); // written first, so it stays on its line
-  });
-  const z = a.setup, draw = (p, main, alpha) => { // main: the newest one, it also gets its trade lines
+    if (end > 0 && from < width) labels.first = [{ text, colour, x: Math.max(4, Math.min(end, width) - text.length * 6.6), y: y(z.level) + (z.side > 0 ? 13 : -5), step: z.side > 0 ? 15 : -15 }]; // written first, so it stays on its line
+  }
+  const draw = (p, main, alpha) => { // main: the newest one, it also gets its trade lines
     const spots = p.points.map(q => [x(q.i), y(q.p)]), side = p.dir ?? p.side;
     if (spots.every(q => q[1] !== null)) {
       c.globalAlpha = alpha;
@@ -435,7 +431,7 @@ function paintPatterns(c, width) { // the sheet setups, the patterns forming now
       c.beginPath();
       if (/[Cc]up|Rounded/.test(p.name)) { // rim, bottom, rim: drawn as a curve through all three
         const [[x0, y0], [x1, y1], [x2, y2]] = legs;
-        c.moveTo(x0, y0); c.bezierCurveTo(x0, y1, x0, y1, x1, y1); c.bezierCurveTo(x2, y1, x2, y1, x2, y2);
+        c.moveTo(x0, y0); c.bezierCurveTo(x0 + (x1 - x0) * .3, y1, x0 + (x1 - x0) * .6, y1, x1, y1); c.bezierCurveTo(x2 - (x2 - x1) * .6, y1, x2 - (x2 - x1) * .3, y1, x2, y2);
         legs.slice(3).forEach(q => c.lineTo(...q));
       } else legs.forEach(q => c.lineTo(...q));
       c.stroke();
@@ -444,25 +440,22 @@ function paintPatterns(c, width) { // the sheet setups, the patterns forming now
       for (const d of p.either ? [1, -1] : [p.side]) { const e = p.edge[d], end = (p.done ?? i) + (p.done ? 0 : 5); c.beginPath(); const begin = p.from ?? p.points[0].i; c.moveTo(x(begin), y(edgeAt(e, begin))); c.lineTo(x(end), y(edgeAt(e, end))); c.stroke(); }
       c.setLineDash([]);
       // next to a buy or sell area its trade lines would be too much, they stay in the list
-      const plan = patternPlan(p, i), end = x(i) + 8 * chart.timeScale().options().barSpacing;
-      if (main && plan && !z && (!p.done || i - p.done <= 10)) for (const [name, price, colour] of [['TP', plan.tp, UP], ['Entry', plan.entry, INK], ['SL', plan.sl, DOWN]]) if (y(price) !== null) {
+      const plan = p.plan, end = x(i) + 8 * chart.timeScale().options().barSpacing;
+      if (main && plan && !z) for (const [name, price, colour] of [['TP', plan.tp, UP], ['Entry', plan.entry, INK], ['SL', plan.sl, DOWN]]) if (y(price) !== null) {
         c.strokeStyle = colour; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(x(i), y(price)); c.lineTo(end, y(price)); c.stroke(); c.setLineDash([]);
         if (end > 0) (labels.first ??= []).push({ text: name, colour, x: x(i) + 8, y: y(price) - 4, step: (price > plan.entry ? -1 : 1) * 14 });
       }
       const top = spots.reduce((m, q) => q[1] < m[1] ? q : m);
-      label(`${p.name}${side > 0 ? ' ▲' : side < 0 ? ' ▼' : ''}`, INK, top[0] - 30, top[1] - 12, -15);
+      label(`${p.name}${side > 0 ? ' ▲' : ' ▼'}${p.end ? ' ✓' : ''}`, INK, top[0] - 30, top[1] - 12, -15);
       c.globalAlpha = 1;
     }
   };
-  const live = Object.values(a.live).filter(Boolean), old = []; // broken patterns stay, fainter, where they do not lie over each other
+  const show = []; // finished patterns that did not fail, newest first, never two over the same candles
   for (const p of [...a.past].reverse()) {
-    if (old.length === 4 || x(p.done) < 0) break;
-    const begin = p.points[0].i;
-    if (!live.includes(p) && x(p.done) < width && ![...live, ...old].some(q => begin < (q.done ?? i) && p.done > q.points[0].i)) old.push(p);
+    if (show.length === 4 || x(p.done) < 0) break;
+    if (p.result !== 'lost' && x(p.points[0].i) >= 0 && x(p.done) < width && !show.some(q => p.points[0].i < q.done && p.done > q.points[0].i)) show.push(p);
   }
-  for (const p of old) draw(p, false, .5);
-  for (const p of live) if (p !== a.pattern) draw(p, false, .8);
-  if (a.pattern) draw(a.pattern, true, 1);
+  show.forEach((p, n) => draw(p, !n && !p.end, p.end ? .6 : 1));
   return [...labels.first ?? [], ...labels];
 }
 function listAction(i) {
@@ -472,7 +465,7 @@ function listAction(i) {
   const up = a.signs.filter(s => s.side > 0).length, all = a.signs.length, down = all - up, last = a.breaks.at(-1), hunt = a.sweeps.at(-1), rows = [];
   $('actionSum').textContent = !all ? 'No clear sign now.' : up === down ? 'The signs point both ways.' : `${Math.max(up, down)} of ${all} sign${all === 1 ? ' points' : 's point'} ${up > down ? 'up' : 'down'}.`;
   if (last) rows.push([a.trend > 0 ? 'Stepping up' : 'Stepping down', a.trend, '', `${last.turn ? 'Turned' : 'Broke'} ${last.side > 0 ? 'above' : 'below'} ${money(last.price)} ${since(i - last.at)}.`]);
-  for (const p of [a.pattern, ...Object.values(a.live).filter(q => q !== a.pattern)].filter(Boolean)) {
+  for (const p of [a.pattern, ...Object.values(a.live).filter(q => q !== a.pattern)].filter(q => q && q.result !== 'lost')) {
     const edge = d => money(edgeAt(p.edge[d], i)), plan = patternPlan(p, i), kind = patternKind(p.name);
     rows.push([p.name, p.dir ?? p.side, '', p.done ? `Broke ${p.dir > 0 ? 'up' : 'down'} ${since(i - p.done)}.` : p.either ? `Still forming. Breaks above ${edge(1)} or below ${edge(-1)}.` : `Still forming. Confirmed ${p.side > 0 ? 'above' : 'below'} ${edge(p.side)}, cancelled ${p.side > 0 ? 'below' : 'above'} ${edge(-p.side)}.`]);
     rows.at(-1)[3] = `${kind && kind + '. '}${rows.at(-1)[3]}${plan ? ` Entry ${money(plan.entry)}, SL ${money(plan.sl)}, TP ${money(plan.tp)}.` : ''}`;
@@ -481,6 +474,8 @@ function listAction(i) {
     const back = `closes back ${z.side > 0 ? 'above' : 'below'} it`, plan = `SL ${money(z.sl)}, target about ${money(z.level * 3 - z.sl * 2)}.`;
     rows.push([setupName(z), z.side, `${z.side > 0 ? 'Buy' : 'Sell'} area ${money(z.level)}`, z.turned ? `Price turned ${z.side > 0 ? 'up' : 'down'} from it ${since(i - z.turned)}. ${plan}` : z.hit !== undefined ? `Price is at it now. Wait until a candle ${back}. ${plan}` : `Seen early, ${since(i - z.at)}. If price comes back and a candle ${back}: ${plan}`]);
   }
+  const ended = a.past.filter(p => p.end), won = ended.filter(p => p.result === 'won').length;
+  if (ended.length) rows.push(['Past patterns', 0, `${won} of ${ended.length} worked`, `These reached their target. The ${ended.length - won} that failed are not drawn, so the chart looks better than the patterns really did.`]);
   if (hunt && i - hunt.at <= 20) rows.push(['Stop hunt', hunt.side, '', `Price poked ${hunt.side < 0 ? 'above' : 'below'} ${money(hunt.price)} ${since(i - hunt.at)}, then closed back.`]);
   for (const z of a.zones) rows.push([ACTION_NAME(z), z.side, `${money(z.bottom)} - ${money(z.top)}`, z.distance === 0 ? 'Price is in it now.' : `${z.hit}% chance price reaches it within 20 candles.`]);
   fillSigns('actionList', rows);

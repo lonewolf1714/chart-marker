@@ -57,11 +57,12 @@ function priceAction(bars) {
 
     // patterns: one of each family can be live at a time, those that broke stay in past
     const wide = fresh && steps(turns.slice(-40), size * 2.5), find = f => f(turns, size, bars) ?? f(wide, size * 1.5, bars); // small swings first, then only the big ones
+    for (const p of out.past) if (!p.end) settle(p, p.plan, p.done, b, i);
     for (const family in FAMILIES) {
       let p = out.live[family];
       if (p && !p.done) {
         const dir = [1, -1].find(d => p.edge[d] && (b.close - edgeAt(p.edge[d], i)) * d > 0);
-        if (dir && (dir === p.side || p.either)) { p.done = i; p.dir = dir; out.past.push(p); note(i, `${p.name} broke`, dir, edgeAt(p.edge[-dir], i)); }
+        if (dir && (dir === p.side || p.either)) { p.done = i; p.dir = dir; p.plan = patternPlan(p, i); out.past.push(p); note(i, `${p.name} broke`, dir, edgeAt(p.edge[-dir], i)); }
         else if (dir || i - p.at > (p.from ? 15 : 40)) p = null; // a flag is short
       } else if (p && i - p.done > 10) p = null;
       const waiting = p && !p.done && family === 'tops' && turns.at(-1).s !== p.points.at(-1).s; // a W on its way to the middle line is not replaced by that move
@@ -103,6 +104,12 @@ function followAction(bars, sameDay) {
 
 // An edge is a line through a point: { i, p, slope }. A close beyond it ends the pattern.
 const edgeAt = (e, i) => e.p + e.slope * (i - e.i);
+// How a finished pattern went: 'won' at its target, 'lost' at its stop loss, without a plan, or when TIME candles were not enough.
+const TIME = 40;
+function settle(x, plan, from, b, i) {
+  const stop = !plan || (plan.side > 0 ? b.low <= plan.sl : b.high >= plan.sl), win = plan && (plan.side > 0 ? b.high >= plan.tp : b.low <= plan.tp);
+  if (stop || win || i - from >= TIME) { x.end = i; x.result = !stop && win ? 'won' : 'lost'; }
+}
 const FAMILIES = { tops: findTops, cup: (t, size, bars) => findCup(t, size, true, bars) ?? findCup(t, size, false, bars), triangle: findTriangle, flag: findFlag };
 function steps(turns, least) { // turning points without the moves smaller than least
   const out = [];
@@ -206,6 +213,8 @@ if (location.hash === '#test') {
   const uneven = [shape([0, 107], [9, 110], [20, 105.5]), shape([0, 107], [9, 108], [20, 104])].join(); // lows of a W: a little uneven, too uneven
   console.assert(uneven === 'Double bottom (W),', 'uneven W', uneven);
   const top = patternPlan({ name: 'Double top', side: -1, points: [{ p: 110 }, { p: 100 }, { p: 110 }], edge: { 1: { i: 0, p: 110, slope: 0 }, '-1': { i: 0, p: 100, slope: 0 } } }, 5);
+  const went = (...list) => { const x = {}; list.forEach(([high, low], n) => x.end || settle(x, top, 0, { high, low }, n + 1)); return x.result; };
+  console.assert(went([99, 95], [96, 89]) === 'won' && went([111, 99], [96, 89]) === 'lost' && went(...Array(40).fill([99, 95])) === 'lost' && !went([99, 95]), 'pattern result');
   console.assert(top.entry === 100 && top.sl === 110 && top.tp === 90, 'pattern plan', top);
   const bar = (m, close = m) => ({ time: 0, open: m, high: Math.max(m, close) + 1, low: Math.min(m, close) - 1, close }), wave = i => 100 + i * .2 + 6 * Math.sin(i * Math.PI / 10);
   const bars = [...Array(116)].map((_, i) => bar(wave(i))), before = followAction(bars, false);
