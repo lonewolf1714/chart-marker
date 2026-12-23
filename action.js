@@ -63,7 +63,8 @@ function priceAction(bars) {
       else if (dir || i - p.at > (p.from ? 15 : 40)) out.pattern = null; // a flag is short
     } else if (p && i - p.done > 10) out.pattern = null;
     p = out.pattern;
-    if (fresh && (!p || p.done || p.at < i)) {
+    const waiting = p && !p.done && p.name.startsWith('Double') && turns.at(-1).s !== p.points.at(-1).s; // an M or W on its way to the middle line is not replaced by that move
+    if (fresh && !waiting && (!p || p.done || p.at < i)) {
       const found = findPattern(turns, size);
       if (found && !(p && p.points.at(-1).i === found.points.at(-1).i) && [1, -1].every(d => (b.close - edgeAt(found.edge[d], i)) * d <= 0)) {
         out.pattern = { ...found, at: i };
@@ -110,14 +111,15 @@ function findPattern(turns, size) {
   const up = x => x.p * s; // so tops and bottoms read the same
   if (a && up(c) - Math.max(up(a), up(e)) > size * .7 && near(a, e, 1.2) && near(b, d, 1.2) && up(a) - Math.max(up(b), up(d)) > size)
     return { name: tops ? 'Head and shoulders' : 'Inverted head and shoulders', side: -s, points: [a, b, c, d, e], edge: { [s]: flat(c.p), [-s]: flat((b.p + d.p) / 2) } };
-  const cup = findCup(turns, size, true) ?? findCup(turns, size, false);
-  if (cup) return cup;
   if (a && near(a, c, .5) && near(c, e, .5) && near(a, e, .5) && e.i - a.i >= 16 && Math.min(up(a), up(c), up(e)) - Math.max(up(b), up(d)) >= size * 2)
     return { name: tops ? 'Triple top' : 'Triple bottom', side: -s, points: [a, b, c, d, e], edge: { [s]: flat(s * Math.max(up(a), up(c), up(e))), [-s]: flat(s * Math.min(up(b), up(d))) } };
   if (b && near(c, e, .5) && near(b, d, .5) && e.i - b.i >= 10 && Math.min(up(c), up(e)) - Math.max(up(b), up(d)) >= size * 2)
     return { name: 'Rectangle', side: 0, either: true, points: [b, c, d, e], edge: { [s]: flat(s * Math.max(up(c), up(e))), [-s]: flat(s * Math.min(up(b), up(d))) } };
-  if (near(c, e, .5) && e.i - c.i >= 8 && Math.min(up(c), up(e)) - up(d) >= size * 2)
-    return { name: tops ? 'Double top' : 'Double bottom', side: -s, points: [c, d, e], edge: { [s]: flat(s * Math.max(up(c), up(e))), [-s]: flat(d.p) } };
+  // the second top or bottom is often a little beyond or short of the first, that still counts when the pattern is clearly taller than the difference
+  if (near(c, e, 1.75) && Math.abs(c.p - e.p) <= Math.abs((up(e) > up(c) ? e.p : c.p) - d.p) * .4 && e.i - c.i >= 8 && Math.min(up(c), up(e)) - up(d) >= size * 2)
+    return { name: tops ? 'Double top (M)' : 'Double bottom (W)', side: -s, points: [c, d, e], edge: { [s]: flat(s * Math.max(up(c), up(e))), [-s]: flat(d.p) } };
+  const cup = findCup(turns, size, true) ?? findCup(turns, size, false);
+  if (cup) return cup;
   if (!b) return null;
   const [h1, h2, l1, l2] = tops ? [c, e, b, d] : [b, d, c, e], rise = h2.p - h1.p, lift = l2.p - l1.p, small = size * .5;
   const line = (x, y) => ({ i: x.i, p: x.p, slope: (y.p - x.p) / (y.i - x.i) });
@@ -185,6 +187,8 @@ if (location.hash === '#test') {
   const got = [shape([0, 110], [10, 105], [20, 110], [30, 105.8], [40, 110.2]), shape([0, 105], [10, 110], [20, 105.2], [30, 110.1]), shape([0, 104], [10, 106], [20, 102], [30, 108]),
     shape([0, 110], [6, 106], [12, 108], [20, 103], [28, 107], [34, 104.5], [40, 110]), shape([0, 110], [6, 106], [12, 108], [20, 103], [28, 107], [34, 104.5], [40, 110], [46, 108])].join();
   console.assert(got === 'Triple top,Rectangle,Widening triangle,Rounded bottom,Cup and handle', 'pattern shapes', got);
+  const uneven = [shape([0, 107], [9, 110], [20, 105.5]), shape([0, 107], [9, 108], [20, 104])].join(); // lows of a W: a little uneven, too uneven
+  console.assert(uneven === 'Double bottom (W),', 'uneven W', uneven);
   const top = patternPlan({ name: 'Double top', side: -1, points: [{ p: 110 }, { p: 100 }, { p: 110 }], edge: { 1: { i: 0, p: 110, slope: 0 }, '-1': { i: 0, p: 100, slope: 0 } } }, 5);
   console.assert(top.entry === 100 && top.sl === 110 && top.tp === 90, 'pattern plan', top);
   const bar = (m, close = m) => ({ time: 0, open: m, high: Math.max(m, close) + 1, low: Math.min(m, close) - 1, close }), wave = i => 100 + i * .2 + 6 * Math.sin(i * Math.PI / 10);

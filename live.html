@@ -410,17 +410,25 @@ function paintAction(c, width) { // structure breaks, stop hunts and the pattern
     c.strokeStyle = ORANGE; c.beginPath(); c.arc(x(hunt.at), tip, 6, 0, 7); c.stroke();
     label('Stop hunt', ORANGE, x(hunt.at) + 10, tip + 4, hunt.side < 0 ? -15 : 15);
   }
-  if (a.pattern && !z) { // one drawing at a time; the pattern stays in the list
+  if (a.pattern) {
     const p = a.pattern, spots = p.points.map(q => [x(q.i), y(q.p)]), side = p.dir ?? p.side;
     if (spots.every(q => q[1] !== null)) {
       c.strokeStyle = INK; c.fillStyle = INK; c.lineWidth = 1.6;
-      c.beginPath(); spots.forEach(q => c.lineTo(...q)); c.stroke();
+      const legs = [...spots];
+      if (p.name.startsWith('Double')) { // the way in from the middle line and the way out, so it reads as a W or M
+        const middle = p.points[1].p, start = p.points[0].i, last = p.done ?? i;
+        const n = bars.slice(0, start).findLastIndex(b => (p.side > 0 ? b.high - middle : middle - b.low) >= 0);
+        if (n >= 0 && start - n <= 40) legs.unshift([x(n), y(middle)]);
+        legs.push([x(last), y(bars[last].close)]);
+      }
+      c.beginPath(); legs.forEach(q => c.lineTo(...q)); c.stroke();
       for (const q of spots) { c.beginPath(); c.arc(...q, 3, 0, 7); c.fill(); }
       c.setLineDash([5, 4]); c.lineWidth = 1.2; // the lines price has to close beyond
       for (const d of p.either ? [1, -1] : [p.side]) { const e = p.edge[d], end = (p.done ?? i) + (p.done ? 0 : 5); c.beginPath(); const begin = p.from ?? p.points[0].i; c.moveTo(x(begin), y(edgeAt(e, begin))); c.lineTo(x(end), y(edgeAt(e, end))); c.stroke(); }
       c.setLineDash([]);
+      // next to a buy or sell area its trade lines would be too much, they stay in the list
       const plan = patternPlan(p, i), end = x(i) + 8 * chart.timeScale().options().barSpacing;
-      if (plan && (!p.done || i - p.done <= 10)) for (const [name, price, colour] of [['TP', plan.tp, UP], ['Entry', plan.entry, INK], ['SL', plan.sl, DOWN]]) if (y(price) !== null) {
+      if (plan && !z && (!p.done || i - p.done <= 10)) for (const [name, price, colour] of [['TP', plan.tp, UP], ['Entry', plan.entry, INK], ['SL', plan.sl, DOWN]]) if (y(price) !== null) {
         c.strokeStyle = colour; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(x(i), y(price)); c.lineTo(end, y(price)); c.stroke(); c.setLineDash([]);
         if (end > 0) (labels.first ??= []).push({ text: name, colour, x: x(i) + 8, y: y(price) - 4, step: (price > plan.entry ? -1 : 1) * 14 });
       }
