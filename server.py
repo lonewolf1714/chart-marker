@@ -4,12 +4,14 @@ import gzip
 import html
 import json
 import re
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
 import xml.etree.ElementTree as ET
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from email.utils import parsedate_to_datetime
 from functools import partial
@@ -125,11 +127,21 @@ def session(market, now):
     return at(9, 0), at(23, 30 if summer else 55)
 
 
-def kept(name, seconds, get):
-    saved = cache.get(name)
-    if not saved or time.time() - saved[0] >= seconds:
-        saved = cache[name] = (time.time(), get())
-    return saved[1]
+locks = defaultdict(threading.Lock)
+
+
+def kept(name, seconds, get, spare=0):
+    """The remembered answer, asked again after `seconds`. When asking fails, the old one still serves for `spare` seconds more."""
+    with locks[name]:  # pages asking at the same time share one request
+        saved = cache.get(name)
+        if not saved or time.time() - saved[0] >= seconds:
+            try:
+                saved = cache[name] = (time.time(), get())
+            except (OSError, ValueError, KeyError) as e:
+                refused = isinstance(e, urllib.error.HTTPError) and e.code in (401, 403)
+                if refused or not saved or time.time() - saved[0] >= seconds + spare:
+                    raise
+        return saved[1]
 
 
 def crude_contract():
@@ -179,17 +191,18 @@ def from_upstox(market, tf, key):
     path, (size, days) = urllib.parse.quote(keys[market]), UPSTOX_TF[tf]
     start = today - datetime.timedelta(days=days)
     old = kept(f"old {keys[market]} {tf} {today}", 6 * 3600, lambda: candles(f"{path}/{size}/{today}/{start}", key))
-    new = kept(f"new {keys[market]} {tf}", 20, lambda: candles(f"intraday/{path}/{size}", key))
+    # Upstox allows 2000 requests per 30 minutes for all devices of one user together. These times use about 1000, so a computer and a phone fit.
+    # quotes() remembers 4 minutes, so it fills the gap until these are asked again.
+    new = kept(f"new {keys[market]} {tf}", 200 if tf == "1d" and cache.get(f"new {keys[market]} {tf}", (0, 0))[1] else 60, lambda: candles(f"intraday/{path}/{size}", key), 100)
     bars = [[t, *prices] for t, prices in sorted({**old, **new}.items())]
-    # one request for all markets, shared by all open pages, stays under the limit of 2000 per 30 minutes
-    kept("quotes", 1.2, lambda: quotes(keys.values(), key))
     opens, closes = session(market, now)
     last_day = datetime.datetime.fromtimestamp(bars[-1][0], IST).date()
     live = opens <= now < closes and last_day == today
     if live:
+        kept("quotes", 2.2, lambda: quotes(keys.values(), key), 12)  # one request for all markets
         add_minutes(bars, sorted((t, m) for t, m in minutes.get(keys[market], {}).items() if t >= opens), tf)
     ends = session(market, bars[-1][0] + 1)[1] + (0 if market == "CRUDE" else 600)  # indexes get a closing price until 3:40 pm
-    return {"bars": bars, "priceTime": now if live else min(bars[-1][0] + SECONDS[tf], ends),
+    return {"bars": bars, "priceTime": cache["quotes"][0] if live else min(bars[-1][0] + SECONDS[tf], ends),
             "live": live, "closes": closes if live else None, "source": f"Upstox {name if market == 'CRUDE' else ''}".strip(), "rate": 1}
 
 
@@ -202,7 +215,7 @@ def volumes(market, tf, key):
     today = datetime.datetime.now(IST).date()
     path, (size, days) = urllib.parse.quote(kept(f"future {market} {today}", 6 * 3600, future)), UPSTOX_TF[tf]
     old = kept(f"volume {market} {tf} {today}", 6 * 3600, lambda: candles(f"{path}/{size}/{today}/{today - datetime.timedelta(days=days)}", key))
-    new = kept(f"volume now {market} {tf}", 20, lambda: candles(f"intraday/{path}/{size}", key))
+    new = kept(f"volume now {market} {tf}", 60, lambda: candles(f"intraday/{path}/{size}", key))
     return {t: row[4] for t, row in {**old, **new}.items()}
 
 
@@ -261,7 +274,7 @@ def options(market, at, spot, key):
 
 
 def from_yahoo(market, tf):
-    result = yahoo(SYMBOLS[market], tf, RANGES[tf])
+    result = kept(f"yahoo {market} {tf}", 30 if tf == "1d" else 8, lambda: yahoo(SYMBOLS[market], tf, RANGES[tf]))
     # US crude is in dollars. MCX trades in rupees, and today's rate on every candle keeps the chart's shape.
     rate = rupees_per_dollar() if market == "CRUDE" else 1
     now = time.time()
@@ -354,7 +367,7 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             if url.path == "/api/history":
                 return self.reply(200, {"bars": kept(f"past {market} {tf}", 1800, lambda: past(market, tf))})
-            self.reply(200, prices(market, tf))
+            self.reply(200, {**prices(market, tf), "quick": True})  # quick: asking often is fine, the answers are remembered
         except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
             self.reply(502, {"error": f"price source failed: {e}"})
 
@@ -421,6 +434,19 @@ if __name__ == "__main__":
     ist = lambda *t: datetime.datetime(*t, tzinfo=IST).timestamp()
     assert session("CRUDE", ist(2026, 12, 23, 18))[1] == ist(2026, 12, 23, 23, 55)
     assert session("CRUDE", ist(2027, 3, 15, 18))[1] == ist(2027, 3, 15, 23, 30)
+    def fail(code):
+        raise urllib.error.HTTPError("", code, "", None, None)
+    # a short failure keeps the last answer, a long one or a refused key does not
+    now = time.time()
+    cache["t"] = (now - 5, "old")
+    assert kept("t", 2, lambda: fail(429), 12) == "old"
+    for age, code in ((20, 429), (5, 401)):
+        cache["t"] = (now - age, "old")
+        try:
+            kept("t", 2, lambda: fail(code), 12)
+        except urllib.error.HTTPError:
+            continue
+        raise AssertionError(age, code)
     page = f"http://127.0.0.1:{PORT}/live.html"
     try:
         server = Server(("127.0.0.1", PORT), partial(Handler, directory=str(Path(__file__).parent)))

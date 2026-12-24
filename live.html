@@ -653,6 +653,7 @@ function idle() {
   if (selected()) return 'Drag the drawing to move it, or drag a dot to change its shape. Click an empty spot when done.';
   const from = source.source ?? '';
   return [root.dataset.candles === 'smooth' && 'Smooth trend shows averages, not real prices.', IDLE, from.startsWith('Upstox') && `Live prices from ${from}.`, source.note && `${source.note} Showing delayed prices.`,
+    INDEX(market) && from === 'Yahoo' && !source.note && `Without your Upstox key these prices can be late, Sensex by 15 minutes. ${window.App ? 'Add it under Change look, Upstox key.' : 'See Upstox setup.txt.'}`,
     market === 'CRUDE' && from === 'Yahoo' && 'This is the US crude price turned into rupees, about 10 minutes late, so MCX can differ a little.'].filter(Boolean).join(' ');
 }
 function setSource({ source: name, rate, note, closes }) {
@@ -1247,11 +1248,13 @@ for (const [id, name] of Object.entries(TFS)) {
   b.onclick = () => { tf = id; start(); };
   $('tfs').append(b);
 }
+let quickWatch = false; // an older server.py would ask Upstox too often
 async function loadWatch() {
   await Promise.all(Object.keys(MARKETS).map(async id => {
     const b = document.querySelector(`[data-market=${id}]`), text = b.querySelector('.p');
     try {
-      const closes = (await fetchBars(id, '1d', 31)).bars.slice(-30).map(x => x[4]);
+      const data = await fetchBars(id, '1d', 31), closes = data.bars.slice(-30).map(x => x[4]);
+      quickWatch ||= !!data.quick;
       const change = (closes.at(-1) / closes.at(-2) - 1) * 100;
       const price = document.createElement('strong');
       price.textContent = money(closes.at(-1));
@@ -1568,9 +1571,11 @@ else {
   };
   onresize = () => { for (const id in needles) redraw(id, needles[id]); };
   onhashchange = showTab; showTab();
-  setUpPaper(); start(); loadWatch(); loadNews();
+  setUpPaper(); start(); loadNews();
+  const watch = async () => { if (!document.hidden) await loadWatch(); setTimeout(watch, quickWatch || document.hidden ? 5000 : 60000); };
+  watch();
   setInterval(showClock, 1000); setInterval(startCandle, 200);
-  setInterval(() => { loadWatch(); showEvents(); }, 60000);
+  setInterval(showEvents, 60000);
 }
 </script>
 </body>
