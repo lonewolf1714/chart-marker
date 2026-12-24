@@ -64,6 +64,7 @@ function follow(bars, sameDay, from = 0, stop = STOP) {
     if (side) {
       const far = side > 0 ? hold.bottom : hold.top, near = side > 0 ? hold.top : hold.bottom;
       const trade = { ...hold, from: hold.kind, kind: side > 0 ? 'long' : 'short', at: i, since: hold.at, entry: c, sl: near + (far - near) * stop[hold.kind], agree: checks[i] ? checks[i].filter(v => v === side).length : 0 };
+      if (sameDay) trade.sl = nearStop(bars, i, side, trade.sl);
       const end = judge(bars, i, trade, sameDay);
       if (end.result !== 'none') { trades.push(open = { ...trade, ...end }); hold = null; continue; }
       hold = look(i);
@@ -116,6 +117,13 @@ function judge(bars, i, { kind, sl, entry: given, fixed }, sameDay) {
 }
 // Where the stop loss goes: 1 is the other side of the box or zone, 0.5 its middle.
 const STOP = { box: 1, zone: 1 };
+// Index trades within the day are made with options, where a far stop loss costs too much: it is at most NEAR average candles away.
+// On past prices that halved the stop loss and the time in a trade, with about the same average result in points. Bitcoin and crude oil did worse, so they keep the far one.
+const NEAR = 1.5;
+function nearStop(bars, i, side, sl, from = bars[i].close) {
+  const w = bars.slice(Math.max(0, i - 13), i + 1), limit = from - side * NEAR * w.reduce((s, b) => s + b.high - b.low, 0) / w.length;
+  return (sl - limit) * side > 0 ? sl : limit;
+}
 
 // Support, resistance and trend lines from real prices (finished candles, oldest first).
 // Returns { size, lines: [{ side: 'support' | 'resistance', shape: 'level' | 'trend' | 'channel', price, slope, from, touches }] }.

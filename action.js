@@ -91,13 +91,14 @@ function priceAction(bars) {
 function followAction(bars, sameDay) {
   const checks = votes(bars), found = priceAction(bars), trades = [], n = bars.length - 1;
   const seconds = Math.min(...bars.slice(-20).map((b, i, w) => i ? b.time - w[i - 1].time : Infinity));
-  for (const { at, name, side, sl } of found.events) {
-    if ((name !== 'break' && name !== 'turn') || !((bars[at].close - sl) * side > 0)) continue;
+  for (const { at, name, side, sl: swing } of found.events) {
+    if ((name !== 'break' && name !== 'turn') || !((bars[at].close - swing) * side > 0)) continue;
+    const sl = sameDay ? nearStop(bars, at, side, swing) : swing;
     const trade = { from: side > 0 ? 'last swing high' : 'last swing low', kind: side > 0 ? 'long' : 'short', at, since: at, entry: bars[at].close, sl, agree: checks[at] ? checks[at].filter(v => v === side).length : 0 };
     const end = judge(bars, at, trade, sameDay);
     if (end.result !== 'none') trades.push({ ...trade, ...end, against: sameDay && openingRange(bars.slice(Math.max(0, at - 400), at + 1), seconds)?.side === -side });
   }
-  const t = trades.at(-1), { levels } = found, stop = s => levels[s] && (bars[n].close - levels.sl(s)) * s > 0 ? levels.sl(s) : null;
+  const t = trades.at(-1), { levels } = found, stop = s => levels[s] && (bars[n].close - levels.sl(s)) * s > 0 ? sameDay ? nearStop(bars, n, s, levels.sl(s), levels[s].p) : levels.sl(s) : null;
   if (t && agreed(t) && n - t.at < 10 && (t.result === 'open' || t.end > n)) return { trades, hold: null, open: t };
   return { trades, open: null, hold: { kind: 'swing', at: n, top: levels[1]?.p ?? null, bottom: levels[-1]?.p ?? null, stops: { 1: stop(1), '-1': stop(-1) } } };
 }
@@ -209,11 +210,16 @@ const strongRate = name => name.startsWith('Double top') ? 52 : name.startsWith(
 const isStrong = p => STEADY.test(p.name) && p.checks?.length >= 2;
 // The trade of a strong pattern, apart from the normal signals: in at the next candle's open, stop loss behind the pattern,
 // T1 one pattern height past the broken line, T2 two heights. Half is closed at T1, then the stop of the rest moves to the entry.
+// Index trades within the day get the near stop loss, with T1 and T2 at 1 and 2 times the risk.
 // Without T1 within TIME candles it is closed. fixed: keep the given entry (a paper trade).
 // result: 'open' | 'sl' | 't2' | 'even' (T1, then back to the entry) | 'time' | 'day end' | 'none'; hit: the candle that reached T1; r: profit in units of risk.
 function patternTrade(bars, p, sameDay) {
   if (!p.plan) return null;
   const { side, entry, sl, tp } = p.plan, trade = { name: p.name, kind: side > 0 ? 'long' : 'short', at: p.done, entry: bars[p.done].close, sl, t1: tp, t2: tp + (tp - entry) };
+  if (sameDay) {
+    trade.sl = nearStop(bars, p.done, side, sl);
+    [trade.t1, trade.t2] = [1, 2].map(n => trade.entry + n * (trade.entry - trade.sl));
+  }
   return { ...trade, ...judgeTwo(bars, p.done, trade, sameDay) };
 }
 function judgeTwo(bars, i, { kind, sl, t1, t2, entry: given, fixed }, sameDay) {
@@ -261,6 +267,8 @@ if (location.hash === '#test') {
   const two = (...list) => { const x = judgeTwo([[100, 100], ...list].map(([high, low], n) => ({ time: n, open: 100, high, low, close: low })), 0, { kind: 'long', entry: 100, sl: 90, t1: 110, t2: 120 }, false); return `${x.result} ${x.r}`; };
   const twos = [two([111, 99], [121, 105]), two([111, 101], [112, 99]), two([101, 89]), two([111, 89]), two([121, 100]), two([105, 99]), two(...Array(40).fill([105, 99]))].join();
   console.assert(twos === 't2 1.5,even 0.5,sl -1,sl -1,t2 1.5,open undefined,time -0.1', 'two targets', twos);
+  const flat = Array(14).fill({ high: 102, low: 100, close: 100 });
+  console.assert(nearStop(flat, 13, 1, 80) === 97 && nearStop(flat, 13, 1, 99) === 99 && nearStop(flat, 13, -1, 130) === 103, 'near stop loss');
   console.assert(top.entry === 100 && top.sl === 110 && top.tp === 90, 'pattern plan', top);
   const bar = (m, close = m) => ({ time: 0, open: m, high: Math.max(m, close) + 1, low: Math.min(m, close) - 1, close }), wave = i => 100 + i * .2 + 6 * Math.sin(i * Math.PI / 10);
   const bars = [...Array(116)].map((_, i) => bar(wave(i))), before = followAction(bars, false);

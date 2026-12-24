@@ -162,7 +162,7 @@
     <p><strong id="starSide"></strong> <span id="starSay" class="small"></span></p>
     <dl id="starLevels"></dl>
     <p id="starWhy" class="small" role="status"></p>
-    <p class="muted small">Separate from the normal signal. At T1 half is closed and the stop loss of the rest moves to the entry. Without T1 in 40 candles it is closed. In tests on about 2,000 of these, T1 was reached 42% of the time and T2 18%, and <span id="starRecord"></span> Options and big news are not checked here.</p>
+    <p class="muted small">Separate from the normal signal. At T1 half is closed and the stop loss of the rest moves to the entry. Without T1 in 40 candles it is closed. In tests on <span id="starHits"></span>, and <span id="starRecord"></span> Options and big news are not checked here.</p>
   </section>
 
   <section id="call" class="hero" aria-label="The call">
@@ -266,17 +266,17 @@ const TFS = { '5m': '5 min', '15m': '15 min', '1h': '1 hour', '1d': '1 day' };
 const SECONDS = { '1m': 60, '3m': 180, '5m': 300, '15m': 900, '1h': 3600, '1d': 86400 }; // 1 and 3 minutes: only for old paper trades
 // Backtest: average result per trade after fees, in units of the amount risked. Breaks that at least 3 of the 4 strategies agreed with.
 const RECORD = {
-  NIFTY: { '5m': -0.19, '15m': -0.06, '1h': -0.04, '1d': 0.18 },
-  BANKNIFTY: { '5m': -0.10, '15m': -0.14, '1h': -0.07, '1d': 0.09 },
-  SENSEX: { '5m': -0.18, '15m': -0.06, '1h': -0.03, '1d': 0.19 },
+  NIFTY: { '5m': -0.38, '15m': -0.13, '1h': -0.08, '1d': 0.18 },
+  BANKNIFTY: { '5m': -0.30, '15m': -0.11, '1h': -0.10, '1d': 0.09 },
+  SENSEX: { '5m': -0.39, '15m': -0.09, '1h': -0.06, '1d': 0.19 },
   BTC: { '5m': -0.38, '15m': -0.17, '1h': 0.04, '1d': 0.18 },
   CRUDE: { '5m': -0.08, '15m': -0.06, '1h': -0.01 }, // Only 11 trades on 1 day candles, too few to judge
 };
 // The same for trades from price action.
 const ACTION_RECORD = {
-  NIFTY: { '5m': -0.16, '15m': -0.04, '1h': -0.04, '1d': 0.04 },
-  BANKNIFTY: { '5m': -0.13, '15m': -0.06, '1h': -0.07, '1d': 0.09 },
-  SENSEX: { '5m': -0.18, '15m': -0.05, '1h': -0.03, '1d': 0.11 },
+  NIFTY: { '5m': -0.40, '15m': -0.12, '1h': -0.08, '1d': 0.04 },
+  BANKNIFTY: { '5m': -0.28, '15m': 0.02, '1h': -0.12, '1d': 0.09 },
+  SENSEX: { '5m': -0.37, '15m': -0.09, '1h': -0.12, '1d': 0.11 },
   BTC: { '5m': -0.29, '15m': -0.11, '1h': 0.01, '1d': 0.32 },
   CRUDE: { '5m': -0.07, '15m': 0.05, '1h': -0.11 },
 };
@@ -483,7 +483,7 @@ function paintPatterns(c, width) { // only what is finished and has not failed; 
   return [...labels.first ?? [], ...labels];
 }
 const starRows = s => [['Entry', s.entry, INK], ['SL', s.hit === undefined ? s.sl : s.entry, DOWN], ['T1', s.t1, UP], ['T2', s.t2, UP]].filter(([name]) => s.hit === undefined || name !== 'Entry'); // after T1 the stop is at the entry
-const STAR_RECORD = { '5m': -14, '15m': -6, '1h': -2, '1d': 1 }; // average result per 100 risked, after fees
+const STAR_RECORD = { '5m': -14, '15m': -6, '1h': -2, '1d': 1 }, STAR_INDEX = { '5m': -37, '15m': -5, '1h': 10, '1d': 1 }; // average result per 100 risked, after fees
 const STAR_END = { sl: 'Hit the stop loss', t2: 'Reached T1 and T2', even: 'Reached T1, the rest closed at the entry', time: 'Closed, T1 took too long', 'day end': 'Closed at the end of the day', none: 'No trade, it was too late to enter', open: 'Still open' };
 function showStar() {
   const s = shown?.action?.star, open = starOpen(), i = shown?.i, why = whyNotStar(), past = picked !== null, part = `, ${s?.r >= 0 ? 'made' : 'lost'} about ${Math.abs((s?.r ?? 0) * 100).toFixed(0)} per 100 risked before fees`;
@@ -499,7 +499,8 @@ function showStar() {
   if (past && open) { const p = priceAction(bars.slice(0, i + 1)).past.findLast(q => q.done === s.at && q.name === s.name), end = p && starTrade(p, finishedCount() - 1); if (end) after = `What happened: ${STAR_END[end.result]}${end.r === undefined ? '' : `, ${end.r >= 0 ? 'made' : 'lost'} about ${Math.abs(end.r * 100).toFixed(0)} per 100 risked before fees`}.`; }
   $('starTake').hidden = !open || past; $('starTake').disabled = !!why;
   $('starWhy').textContent = after || (open && !past ? why : '');
-  const net = STAR_RECORD[tf]; $('starRecord').textContent = `after fees ${TFS[tf]} candles ${net >= 0 ? 'made' : 'lost'} about ₹${Math.abs(net)} per ₹100 risked.`;
+  const near = isIndex() && tf !== '1d', net = (near ? STAR_INDEX : STAR_RECORD)[tf];
+  $('starHits').textContent = near ? 'about 600 of these, T1 was reached 48% of the time and T2 21%' : 'about 2,000 of these, T1 was reached 42% of the time and T2 18%'; $('starRecord').textContent = `after fees ${TFS[tf]} candles ${net >= 0 ? 'made' : 'lost'} about ₹${Math.abs(net)} per ₹100 risked.`;
 }
 const STRONG_NOTE = p => ` It broke ${p.checks.join(' and ').replace('and a strong', 'with a strong')} too. In tests ${strongRate(p.name)}% of these reached the target, other patterns 24%.`;
 function listAction(i) {
@@ -1024,7 +1025,7 @@ function showMini(kind, text) { $('mini').dataset.kind = $('sign').dataset.kind 
 function planned(read, side) { // the trade a break would give, if the candle closes just outside
   if (read.stops) return { entry: side > 0 ? read.top : read.bottom, sl: read.stops[side] };
   const entry = side > 0 ? read.top : read.bottom, far = side > 0 ? read.bottom : read.top, sl = entry + (far - entry) * STOP[read.kind];
-  return { entry, sl };
+  return { entry, sl: isIndex() && tf !== '1d' ? nearStop(bars, read.at, side, sl, entry) : sl };
 }
 function showSign(rows, note) { // rows: [name, level, 'up' | 'down' | '', small text]
   $('signLevels').replaceChildren(...rows.map(([name, price, way, more]) => {
@@ -1103,7 +1104,8 @@ function show() {
   const kind = trade ? read.kind : '';
   $('call').dataset.kind = kind;
   showMini(kind, verdict);
-  if (trade) showSign([['Entry', read.entry, ''], ['Stop loss (SL)', read.sl, 'down'], ['Target', targetOf(read), 'up']], now);
+  const away = (a, b) => isIndex() ? `${Math.abs(a - b).toFixed(0)} points away` : ''; // helps to pick an option
+  if (trade) showSign([['Entry', read.entry, ''], ['Stop loss (SL)', read.sl, 'down', away(read.sl, read.entry)], ['Target', targetOf(read), 'up', away(targetOf(read), read.entry)]], now);
   else if (why) { // follow() in rules.js looks for the next box or zone at most 10 candles after a break
     const left = Math.max(1, 10 - (i - read.at));
     showSign([], `${shown.block}${picked === null && !byAction() ? ` New levels in ${left} candle${left === 1 ? '' : 's'} or sooner.` : ''}`);
