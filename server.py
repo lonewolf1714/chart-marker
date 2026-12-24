@@ -46,12 +46,24 @@ NEWS_MAX_AGE = 2 * 86400
 cache = {}  # feed name -> (time fetched, items), and "INR" -> (time fetched, rupees per dollar)
 
 
+paused = {}  # part of Upstox -> when it may be asked again. Asking during a block makes the block longer.
+
+
 def fetch(address, key=None):
+    part = address.split("/")[4] if key else None  # "market-quote", "historical-candle" and "option" have their own limits
+    if key and time.time() < paused.get(part, 0):
+        raise OSError("Upstox asked to wait")
     request = urllib.request.Request(address, headers={"User-Agent": "Mozilla/5.0", "Accept": "*/*"})
     if key:
         request.add_unredirected_header("Authorization", f"Bearer {key}")  # never passed on to another site
-    with urllib.request.urlopen(request, timeout=10) as r:
-        return r.read(5_000_000)
+    try:
+        with urllib.request.urlopen(request, timeout=10) as r:
+            return r.read(5_000_000)
+    except urllib.error.HTTPError as e:
+        if key and e.code == 429:
+            wait = (e.headers or {}).get("Retry-After") or ""
+            paused[part] = time.time() + (min(int(wait), 1800) if wait.isdecimal() else 10)
+        raise
 
 
 def feed(name):
@@ -113,7 +125,7 @@ INDEX_KEYS = {"NIFTY": "NSE_INDEX|Nifty 50", "BANKNIFTY": "NSE_INDEX|Nifty Bank"
 UPSTOX_TF = {"1m": ("minutes/1", 5), "3m": ("minutes/3", 7), "5m": ("minutes/5", 10), "15m": ("minutes/15", 28), "1h": ("hours/1", 85), "1d": ("days/1", 730)}  # candle, days of history
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 minutes = {}  # instrument: {start: [open, high, low, close]} of the last 1 minute candles
-failed = {}  # after Upstox fails: the key used, when to try again, what to tell the user
+failed = {}  # (market, candle), or "all" for a refused key -> the key used, when to try again, what to tell the user
 
 
 def session(market, now):
@@ -128,18 +140,20 @@ def session(market, now):
 
 
 locks = defaultdict(threading.Lock)
+rests = {}  # name -> when to ask again after a failure, while the old answer serves
 
 
 def kept(name, seconds, get, spare=0):
     """The remembered answer, asked again after `seconds`. When asking fails, the old one still serves for `spare` seconds more."""
     with locks[name]:  # pages asking at the same time share one request
         saved = cache.get(name)
-        if not saved or time.time() - saved[0] >= seconds:
+        usable = saved and time.time() - saved[0] < seconds + spare
+        if not saved or time.time() - saved[0] >= seconds and not (usable and time.time() < rests.get(name, 0)):
             try:
                 saved = cache[name] = (time.time(), get())
             except (OSError, ValueError, KeyError) as e:
-                refused = isinstance(e, urllib.error.HTTPError) and e.code in (401, 403)
-                if refused or not saved or time.time() - saved[0] >= seconds + spare:
+                rests[name] = time.time() + min(seconds, 10)
+                if not usable or isinstance(e, urllib.error.HTTPError) and e.code in (401, 403):
                     raise
         return saved[1]
 
@@ -157,11 +171,23 @@ def candles(path, key):
     return {int(datetime.datetime.fromisoformat(r[0]).timestamp()): r[1:6] for r in rows}  # prices and volume
 
 
+SPARE = 1500  # seconds the minutes from quotes() can stand in for the other candles
+
+
+def newer(seen, asked, now):
+    """The remembered minutes that candles asked for at `asked` may lack. Fails when they are old and minutes in between are missing."""
+    found = sorted((t, m) for t, m in seen.items() if t >= asked - 240)
+    times = [asked, *(t for t, _ in found if t > asked), now]
+    if now - asked > 260 and max(b - a for a, b in zip(times, times[1:])) > 180:
+        raise ValueError("minutes are missing")
+    return found
+
+
 def quotes(keys, key):
-    """The running and the last 1 minute candle of all markets, remembered for a few minutes because Upstox publishes its other candles up to a minute late."""
+    """The running and the last 1 minute candle of all markets, remembered because Upstox publishes its other candles up to a minute late, and sometimes blocks them for minutes."""
     rows = json.loads(fetch(f"{UPSTOX}/market-quote/ohlc?interval=I1&instrument_key={urllib.parse.quote(','.join(keys))}", key))["data"].values()
     for q in rows:
-        seen = {t: m for t, m in minutes.get(q["instrument_token"], {}).items() if t > time.time() - 240}
+        seen = {t: m for t, m in minutes.get(q["instrument_token"], {}).items() if t > time.time() - SPARE - 400}
         for m in (q.get("prev_ohlc"), q.get("live_ohlc")):
             if m:
                 seen[m["ts"] // 1000] = [float(m[part]) for part in ("open", "high", "low", "close")]
@@ -192,15 +218,16 @@ def from_upstox(market, tf, key):
     start = today - datetime.timedelta(days=days)
     old = kept(f"old {keys[market]} {tf} {today}", 6 * 3600, lambda: candles(f"{path}/{size}/{today}/{start}", key))
     # Upstox allows 2000 requests per 30 minutes for all devices of one user together. These times use about 1000, so a computer and a phone fit.
-    # quotes() remembers 4 minutes, so it fills the gap until these are asked again.
-    new = kept(f"new {keys[market]} {tf}", 200 if tf == "1d" and cache.get(f"new {keys[market]} {tf}", (0, 0))[1] else 60, lambda: candles(f"intraday/{path}/{size}", key), 100)
+    # quotes() fills the gap until these are asked again, also when Upstox blocks them for a while.
+    label = f"new {keys[market]} {tf}"
+    new = kept(label, 200 if tf == "1d" and cache.get(label, (0, 0))[1] else 60, lambda: candles(f"intraday/{path}/{size}", key), SPARE)
     bars = [[t, *prices] for t, prices in sorted({**old, **new}.items())]
     opens, closes = session(market, now)
     last_day = datetime.datetime.fromtimestamp(bars[-1][0], IST).date()
     live = opens <= now < closes and last_day == today
     if live:
         kept("quotes", 2.2, lambda: quotes(keys.values(), key), 12)  # one request for all markets
-        add_minutes(bars, sorted((t, m) for t, m in minutes.get(keys[market], {}).items() if t >= opens), tf)
+        add_minutes(bars, [(t, m) for t, m in newer(minutes.get(keys[market], {}), cache[label][0], now) if t >= opens], tf)
     ends = session(market, bars[-1][0] + 1)[1] + (0 if market == "CRUDE" else 600)  # indexes get a closing price until 3:40 pm
     return {"bars": bars, "priceTime": cache["quotes"][0] if live else min(bars[-1][0] + SECONDS[tf], ends),
             "live": live, "closes": closes if live else None, "source": f"Upstox {name if market == 'CRUDE' else ''}".strip(), "rate": 1}
@@ -290,7 +317,7 @@ def read_key():
 def past(market, tf):
     """Candles for the one-year check. Yahoo has only 7 days of 1 minute and 60 days of 5 and 15 minute candles; Upstox has the full year."""
     key = read_key()
-    if key and re.fullmatch(r"[\w.-]+", key, re.A) and failed.get("key") != key and market in INDEX_KEYS and tf in ("1m", "3m", "5m", "15m"):
+    if key and re.fullmatch(r"[\w.-]+", key, re.A) and failed.get("all", {}).get("key") != key and market in INDEX_KEYS and tf in ("1m", "3m", "5m", "15m"):
         path, size, today = urllib.parse.quote(INDEX_KEYS[market]), UPSTOX_TF[tf][0], datetime.datetime.now(IST).date()
         day = lambda n: today - datetime.timedelta(days=n)
         try:  # at most a month per request
@@ -306,18 +333,20 @@ def past(market, tf):
 
 def prices(market, tf):
     key = read_key()
-    note = ""
+    note, last = "", failed.get("all") or failed.get((market, tf)) or {}
     if key and not re.fullmatch(r"[\w.-]+", key, re.A):
         note = "The Upstox key file should hold only the key."
-    elif key and failed.get("key") == key and time.time() < failed["until"]:
-        note = failed["note"]
+    elif key and last.get("key") == key and time.time() < last["until"]:
+        note = last["note"]
     elif key:
         try:
-            return from_upstox(market, tf, key)
+            answer = from_upstox(market, tf, key)
+            failed.pop("all", None)
+            return answer
         except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration) as e:
             refused = isinstance(e, urllib.error.HTTPError) and e.code in (401, 403)
             note = "Upstox did not accept the key. It may be wrong or older than a year." if refused else "Upstox is not answering right now."
-            failed.update(key=key, until=time.time() + 60, note=note)
+            failed["all" if refused else (market, tf)] = {"key": key, "until": time.time() + (60 if refused else 15), "note": note}
     return {**from_yahoo(market, tf), "note": note}
 
 
@@ -441,12 +470,28 @@ if __name__ == "__main__":
     cache["t"] = (now - 5, "old")
     assert kept("t", 2, lambda: fail(429), 12) == "old"
     for age, code in ((20, 429), (5, 401)):
+        rests.clear()
         cache["t"] = (now - age, "old")
         try:
             kept("t", 2, lambda: fail(code), 12)
         except urllib.error.HTTPError:
             continue
         raise AssertionError(age, code)
+    rests.clear()
+    # while Upstox blocks us it is not asked, and remembered minutes serve only without holes
+    paused["test"] = now + 60
+    try:
+        fetch("https://api.upstox.com/v3/test/", "key")
+        raise AssertionError("asked during a block")
+    except OSError as e:
+        assert str(e) == "Upstox asked to wait"
+    seen = {t: [1, 1, 1, 1] for t in range(0, 1200, 60)}
+    assert len(newer(seen, 300, 1200)) == 19 and len(newer({}, 1150, 1200)) == 0
+    try:
+        newer({t: m for t, m in seen.items() if not 500 < t < 900}, 300, 1200)
+        raise AssertionError("missed a hole")
+    except ValueError:
+        pass
     page = f"http://127.0.0.1:{PORT}/live.html"
     try:
         server = Server(("127.0.0.1", PORT), partial(Handler, directory=str(Path(__file__).parent)))
