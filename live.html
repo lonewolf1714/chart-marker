@@ -660,6 +660,7 @@ function idle() {
 function setSource({ source: name, rate, note, closes }) {
   source = { source: name, rate, note, closes };
   if (window.App) $('addKey').hidden = market === 'BTC' || !!name?.startsWith('Upstox'); // only the phone app can save the key
+  $('addKey').textContent = note?.includes('accept') ? 'Upstox refused the key. Add it again' : 'Prices are late. Add Upstox key';
   if (!tool) $('hint').textContent = idle();
 }
 
