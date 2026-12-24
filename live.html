@@ -131,6 +131,7 @@
 
 <main>
   <h1 id="title" class="hidden-text">Bitcoin</h1>
+  <button id="addKey" class="main-button" style="width: 100%; margin-bottom: 8px" onclick="App.askKey()" hidden>Prices are late. Add Upstox key</button>
 
   <div id="work" data-tab="chart">
   <div id="desk">
@@ -653,11 +654,12 @@ function idle() {
   if (selected()) return 'Drag the drawing to move it, or drag a dot to change its shape. Click an empty spot when done.';
   const from = source.source ?? '';
   return [root.dataset.candles === 'smooth' && 'Smooth trend shows averages, not real prices.', IDLE, from.startsWith('Upstox') && `Live prices from ${from}.`, source.note && `${source.note} Showing delayed prices.`,
-    INDEX(market) && from === 'Yahoo' && !source.note && `Without your Upstox key these prices can be late, Sensex by 15 minutes. ${window.App ? 'Add it under Change look, Upstox key.' : 'See Upstox setup.txt.'}`,
+    INDEX(market) && from === 'Yahoo' && !source.note && `Without your Upstox key these prices can be late, Sensex by 15 minutes. ${window.App ? 'Add it with the button at the top.' : 'See Upstox setup.txt.'}`,
     market === 'CRUDE' && from === 'Yahoo' && 'This is the US crude price turned into rupees, about 10 minutes late, so MCX can differ a little.'].filter(Boolean).join(' ');
 }
 function setSource({ source: name, rate, note, closes }) {
   source = { source: name, rate, note, closes };
+  if (window.App) $('addKey').hidden = market === 'BTC' || !!name?.startsWith('Upstox'); // only the phone app can save the key
   if (!tool) $('hint').textContent = idle();
 }
 
